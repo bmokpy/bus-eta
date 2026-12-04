@@ -71,7 +71,7 @@ python3 -m http.server 8731
 
 ## 地圖
 
-站名右邊有「📍 地圖」掣，開 Google Maps universal link
+站名右邊有「地圖」掣（細地圖釘圖示），開 Google Maps universal link
 （`google.com/maps/search/?api=1&query=<lat>,<lng>`，取同一站組各月台嘅中心點），
 手機上會直接開 Google Maps app。
 
