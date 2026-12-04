@@ -7,8 +7,11 @@
     ctbEta: (id, route) => `https://rt.data.gov.hk/v2/transport/citybus/eta/CTB/${encodeURIComponent(id)}/${encodeURIComponent(route)}`,
   };
   const CO = { K: '九巴', C: '城巴' };
-  const SAVED_KEY = 'buseta.saved.v1';
+  const SAVED_KEY = 'buseta.saved.v2';
+  const OLD_KEY = 'buseta.saved.v1';
   const REFRESH_MS = 30000;
+  // one bus reported twice (two service types / two platforms) lands inside this window
+  const DUP_MS = 150000;
 
   let STOPS = [], ROUTES = [], ROUTE_BY_KEY = new Map(), STOP_ROUTES = [];
   let GROUPS = [], GROUP_BY_KEY = new Map(), STOP_GROUP = [];
@@ -31,7 +34,7 @@
     for (const r of ROUTES) for (const i of r.p) STOP_ROUTES[i].push(r.k);
   }
 
-  /** Cluster same-name stops within 150 m into one "站" (several platforms = one card). */
+  /** Same-name stops within 150 m collapse into one 站, so platforms don't split a card. */
   function buildGroups() {
     const buckets = new Map();
     STOPS.forEach((s, i) => {
@@ -64,11 +67,39 @@
     }
   }
 
+  /* ---------- saved: [{t:'stop'|'trip', k, r?, d?}] ---------- */
   function readSaved() {
-    try { saved = JSON.parse(localStorage.getItem(SAVED_KEY) || '[]'); } catch { saved = []; }
-    saved = saved.filter(k => GROUP_BY_KEY.has(k));
+    let raw = [];
+    try { raw = JSON.parse(localStorage.getItem(SAVED_KEY) || '[]'); } catch { raw = []; }
+    if (!raw.length) {
+      try {
+        const old = JSON.parse(localStorage.getItem(OLD_KEY) || '[]');
+        if (Array.isArray(old) && old.length) {
+          raw = old.map(k => ({ t: 'stop', k }));
+          localStorage.removeItem(OLD_KEY);          // migrate once, then v2 is the only truth
+          localStorage.setItem(SAVED_KEY, JSON.stringify(raw));
+        }
+      } catch { /* ignore */ }
+    }
+    saved = raw.filter(x => x && ((x.t === 'stop' && GROUP_BY_KEY.has(x.k)) ||
+      (x.t === 'trip' && GROUP_BY_KEY.has(x.k) && x.r)));
   }
   const writeSaved = () => localStorage.setItem(SAVED_KEY, JSON.stringify(saved));
+
+  const isStopSaved = k => saved.some(x => x.t === 'stop' && x.k === k);
+  const isTripSaved = (k, r, d) => saved.some(x => x.t === 'trip' && x.k === k && x.r === r && x.d === d);
+  const trips = () => saved.filter(x => x.t === 'trip');
+
+  function toggleStop(k) {
+    const i = saved.findIndex(x => x.t === 'stop' && x.k === k);
+    if (i >= 0) saved.splice(i, 1); else saved.unshift({ t: 'stop', k });
+    writeSaved();
+  }
+  function toggleTrip(k, r, d, dest) {
+    const i = saved.findIndex(x => x.t === 'trip' && x.k === k && x.r === r && x.d === d);
+    if (i >= 0) saved.splice(i, 1); else saved.unshift({ t: 'trip', k, r, d, dest: dest || '' });
+    writeSaved();
+  }
 
   /* ---------- api ---------- */
   const jsonCache = new Map();
@@ -81,15 +112,13 @@
     return d;
   }
 
-  /** All departures from a stop group: [{co,route,dir,st,dest,etas:[{eta,rmk}]}] */
+  /** All departures from a stop group: [{co,route,dir,dest,etas:[{eta,rmk,src}]}] */
   async function fetchGroup(g) {
     const map = new Map();
-    const add = (route, dir, st, dest, eta, rmk) => {
-      const k = route + '|' + dir;               // merge service-type variants of the same direction
-      if (!map.has(k)) map.set(k, { key: k, co: g.co, route, dir, st, dest, variant: false, etas: [] });
-      const r = map.get(k);
-      if (st !== r.st) r.variant = true;
-      if (eta || rmk) r.etas.push({ eta: eta || null, rmk: rmk || '' });
+    const add = (route, dir, st, dest, eta, rmk, src) => {
+      const k = route + '|' + dir;                    // merge service-type variants of one direction
+      if (!map.has(k)) map.set(k, { key: k, co: g.co, route, dir, dest, etas: [] });
+      if (eta || rmk) map.get(k).etas.push({ eta: eta || null, rmk: rmk || '', src });
     };
 
     await Promise.all(g.members.map(async i => {
@@ -97,13 +126,13 @@
       try {
         if (g.co === 'K') {
           const j = await getJson(API.kmbStop(id));
-          for (const e of (j.data || [])) add(e.route, e.dir, e.service_type, e.dest_tc || e.dest_en, e.eta, e.rmk_tc);
+          for (const e of (j.data || [])) add(e.route, e.dir, e.service_type, e.dest_tc || e.dest_en, e.eta, e.rmk_tc, i + '|' + e.service_type);
         } else {
           const keys = STOP_ROUTES[i].filter(k => k.startsWith('C:'));
           const res = await Promise.all(keys.map(async k => {
             try { return await getJson(API.ctbEta(id, ROUTE_BY_KEY.get(k).r)); } catch { return { data: [] }; }
           }));
-          for (const j of res) for (const e of (j.data || [])) add(e.route, e.dir, '', e.dest_tc || e.dest_en, e.eta, e.rmk_tc);
+          for (const j of res) for (const e of (j.data || [])) add(e.route, e.dir, '', e.dest_tc || e.dest_en, e.eta, e.rmk_tc, String(i));
         }
       } catch { /* one platform failing shouldn't blank the card */ }
     }));
@@ -111,9 +140,16 @@
     const rows = [...map.values()];
     for (const r of rows) {
       r.rmk = (r.etas.find(e => e.rmk) || {}).rmk || '';
-      const seen = new Set();
-      r.etas = r.etas.filter(e => e.eta && !seen.has(e.eta) && seen.add(e.eta))
-        .sort((a, b) => new Date(a.eta) - new Date(b.eta)).slice(0, 3);
+      const sorted = r.etas.filter(e => e.eta).sort((a, b) => new Date(a.eta) - new Date(b.eta));
+      const kept = [];
+      for (const e of sorted) {
+        const t = new Date(e.eta).getTime();
+        // Drop only when a *different* source already reported this same bus. Two buses from
+        // the same source a minute apart are real and must both stay.
+        const dup = kept.some(k => Math.abs(new Date(k.eta).getTime() - t) <= DUP_MS && k.src !== e.src);
+        if (!dup) kept.push(e);
+      }
+      r.etas = kept.slice(0, 3);
       r.next = r.etas.length ? new Date(r.etas[0].eta).getTime() : Infinity;
     }
     rows.sort((a, b) => a.next - b.next || a.route.localeCompare(b.route, 'en', { numeric: true }) || a.dir.localeCompare(b.dir));
@@ -149,7 +185,6 @@
     return best;
   }
   const fmtDist = m => m == null ? '' : m < 1000 ? Math.round(m) + ' 米' : (m / 1000).toFixed(1) + ' 公里';
-
   const routeSummary = g => {
     const seen = new Set();
     for (const r of g.routes) seen.add(r.r);
@@ -157,16 +192,35 @@
       + (seen.size > 4 ? ` +${seen.size - 4}` : '');
   };
 
-  /* ---------- views ---------- */
+  /* ---------- home ---------- */
   function renderSaved() {
-    if (!saved.length) {
+    const myTrips = trips();
+    const myStops = saved.filter(x => x.t === 'stop');
+    if (!myTrips.length && !myStops.length) {
       $view.innerHTML = `<div class="card"><div class="empty">
-        <b>仲未有收藏嘅站</b>去「搜尋」搵你常搭嘅車站，撳 ☆ 就可以加到呢度，<br>之後每次開 app 一眼睇到下一班車。
+        <b>仲未有收藏</b>去「搜尋」搵車站。撳路線右邊 ☆ 收藏「路線＋站」，<br>撳站名右上大 ☆ 就收藏成個站。
       </div></div>`;
       return;
     }
-    $view.innerHTML = saved.map(k => {
-      const g = GROUP_BY_KEY.get(k), d = groupDist(g);
+
+    const tripHtml = myTrips.length ? `<div class="card">
+      <div class="card-h"><div class="grow">
+        <h2>我嘅班次</h2>
+        <div class="meta">${myTrips.length} 條釘實嘅路線</div>
+      </div></div>
+      <ul class="rows">${myTrips.map((t, n) => {
+        const g = GROUP_BY_KEY.get(t.k);
+        return `<li class="row triplink" data-tr="${n}">
+          <span class="badge">${esc(t.r)}</span>
+          <span class="dest">往 ${esc(t.dest || g.name)}<div class="sub">${esc(g.name)}</div></span>
+          <span class="etas">…</span>
+          <button class="pin on" data-untrip="${n}" aria-label="移除">★</button>
+        </li>`;
+      }).join('')}</ul>
+    </div>` : '';
+
+    const stopHtml = myStops.map(x => {
+      const g = GROUP_BY_KEY.get(x.k), d = groupDist(g);
       return `<div class="card" data-g="${esc(g.key)}">
         <div class="card-h">
           <div class="grow">
@@ -177,19 +231,66 @@
         </div>
         <ul class="rows rows-link"><li class="row"><span class="dest muted">載入中…</span></li></ul>
       </div>`;
-    }).join('') + '<div class="updated" id="stamp"></div>';
-    refreshCards();
+    }).join('');
+
+    $view.innerHTML = tripHtml + stopHtml + '<div class="updated" id="stamp"></div>';
+    refreshAll();
   }
 
-  async function refreshCards() {
+  const groupCache = new Map();
+  async function groupRows(g) {
+    const c = groupCache.get(g.key);
+    if (c && Date.now() - c.t < 8000) return c.rows;
+    const rows = await fetchGroup(g);
+    groupCache.set(g.key, { t: Date.now(), rows });
+    return rows;
+  }
+
+  async function refreshAll() {
     const my = ++seq;
+    await Promise.all([refreshTrips(my), refreshCards(my)]);
+    if (my === seq) stamp();
+  }
+
+  async function refreshTrips(my) {
+    const list = trips();
+    if (!list.length) return;
+    const byStop = new Map();
+    list.forEach((t, n) => {
+      if (!byStop.has(t.k)) byStop.set(t.k, []);
+      byStop.get(t.k).push(n);
+    });
+    await Promise.all([...byStop].map(async ([k, ns]) => {
+      const g = GROUP_BY_KEY.get(k);
+      if (!g) return;
+      try {
+        const rows = await groupRows(g);
+        if (my !== seq) return;
+        for (const n of ns) {
+          const li = $view.querySelector(`[data-tr="${n}"]`);
+          if (!li) continue;
+          const t = list[n];
+          const r = rows.find(x => x.route === t.r && x.dir === t.d);
+          li.querySelector('.etas').innerHTML = r ? chips(r) : '<span class="eta none">—</span>';
+          li.querySelector('.dest').childNodes[0].textContent = '往 ' + (r && r.dest ? r.dest : g.name);
+        }
+      } catch {
+        for (const n of ns) {
+          const li = $view.querySelector(`[data-tr="${n}"]`);
+          if (li) li.querySelector('.etas').innerHTML = '<span class="eta none">離線</span>';
+        }
+      }
+    }));
+  }
+
+  async function refreshCards(my) {
     const cards = [...$view.querySelectorAll('[data-g]')];
     await Promise.all(cards.map(async c => {
       const g = GROUP_BY_KEY.get(c.dataset.g);
       const ul = c.querySelector('.rows');
       if (!g) return;
       try {
-        const rows = await fetchGroup(g);
+        const rows = await groupRows(g);
         if (my !== seq) return;
         ul.innerHTML = rows.slice(0, 5).map(r => `<li class="row">
             <span class="badge">${esc(r.route)}</span>
@@ -201,7 +302,6 @@
         ul.innerHTML = '<li class="row"><span class="dest warn">未能取得資料，請檢查網絡</span></li>';
       }
     }));
-    stamp();
   }
 
   function stamp() {
@@ -212,10 +312,11 @@
       : '離線 · 顯示已儲存資料';
   }
 
+  /* ---------- stop page ---------- */
   function renderStop(key) {
     const g = GROUP_BY_KEY.get(key);
     if (!g) { location.hash = '#/search'; return; }
-    const on = saved.includes(g.key), d = groupDist(g);
+    const d = groupDist(g);
     $view.innerHTML = `
       <div class="backline"><button id="back">‹ 返回</button><span class="t">${esc(CO[g.co])}</span></div>
       <div class="card">
@@ -224,16 +325,17 @@
             <h2>${esc(g.name)}</h2>
             <div class="meta">${esc(g.nameEn)}${g.members.length > 1 ? ' · ' + g.members.length + ' 個月台' : ''}${d != null ? ' · ' + fmtDist(d) : ''}</div>
           </div>
-          <button class="star ${on ? 'on' : ''}" id="star" aria-label="收藏">★</button>
+          <button class="star ${isStopSaved(key) ? 'on' : ''}" id="star" aria-label="收藏成個站">★</button>
         </div>
         <ul class="rows" id="srows"><li class="row"><span class="dest muted">載入中…</span></li></ul>
       </div>
+      <div class="hint">撳路線右邊 ☆ 只收藏呢條線喺呢個站</div>
       <div class="updated" id="stamp"></div>`;
 
     document.getElementById('back').onclick = () => history.back();
     document.getElementById('star').onclick = e => {
-      toggleSave(g.key);
-      e.currentTarget.classList.toggle('on', saved.includes(g.key));
+      toggleStop(key);
+      e.currentTarget.classList.toggle('on', isStopSaved(key));
     };
     loadGroupRows(g);
   }
@@ -243,22 +345,21 @@
     if (!ul) return;
     try {
       const rows = await fetchGroup(g);
+      groupCache.set(g.key, { t: Date.now(), rows });
       if (my !== seq) return;
-      ul.innerHTML = rows.map(r => `<li class="row">
+      ul.innerHTML = rows.map(r => {
+        const on = isTripSaved(g.key, r.route, r.dir);
+        return `<li class="row">
           <span class="badge">${esc(r.route)}</span>
           <span class="dest">${esc(r.dest || '')}<div class="sub">${esc(CO[r.co])}</div></span>
           <span class="etas">${chips(r)}</span>
-        </li>`).join('') || '<li class="row"><span class="dest muted">暫無班次資料</span></li>';
+          <button class="pin ${on ? 'on' : ''}" data-trip="${esc(r.route + '|' + r.dir)}" data-gk="${esc(g.key)}" data-dest="${esc(r.dest || '')}" aria-label="收藏班次">★</button>
+        </li>`;
+      }).join('') || '<li class="row"><span class="dest muted">暫無班次資料</span></li>';
     } catch {
       ul.innerHTML = '<li class="row"><span class="dest warn">未能取得資料，請檢查網絡</span></li>';
     }
     stamp();
-  }
-
-  function toggleSave(k) {
-    const i = saved.indexOf(k);
-    if (i >= 0) saved.splice(i, 1); else saved.unshift(k);
-    writeSaved();
   }
 
   /* ---------- search ---------- */
@@ -266,7 +367,7 @@
     $view.innerHTML = `
       <div class="searchbox">
         <input id="q" type="search" placeholder="路線號 / 站名（例：87D、馬鞍山）" autocapitalize="characters" autocomplete="off" enterkeyhint="search">
-        <button class="pill" id="near">📍 附近</button>
+        <button class="pill" id="near">附近</button>
       </div>
       <div id="results"></div>`;
     const q = document.getElementById('q');
@@ -342,6 +443,7 @@
     }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
   }
 
+  /* ---------- route page ---------- */
   function renderRoute(key) {
     const r = ROUTE_BY_KEY.get(key);
     if (!r) { location.hash = '#/search'; return; }
@@ -350,18 +452,19 @@
       <div class="card">
         <div class="card-h"><div class="grow">
           <h2>${esc(r.r)}　${esc(r.o || '')} → ${esc(r.d || '')}</h2>
-          <div class="meta">${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'} · 撳站名睇到站時間</div>
+          <div class="meta">${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'} · 撳站名睇到站時間，☆ 收藏班次</div>
         </div></div>
       </div>
       <div class="group">${r.p.map((i, n) => {
         const g = STOP_GROUP[i];
-        return `<button class="hit" data-g="${esc(g.key)}">
+        const on = isTripSaved(g.key, r.r, r.b);
+        return `<div class="hit statichit">
           <span class="co num">${n + 1}</span>
-          <span class="t"><div class="n">${esc(g.name)}</div></span>
-        </button>`;
+          <button class="t linkish" data-g="${esc(g.key)}"><div class="n">${esc(g.name)}</div></button>
+          <button class="pin ${on ? 'on' : ''}" data-trip="${esc(r.r + '|' + r.b)}" data-gk="${esc(g.key)}" data-dest="${esc(r.d || '')}" aria-label="收藏班次">★</button>
+        </div>`;
       }).join('')}</div>`;
     document.getElementById('back').onclick = () => history.back();
-    wireHits($view);
   }
 
   /* ---------- router ---------- */
@@ -389,16 +492,38 @@
   });
 
   $view.addEventListener('click', e => {
-    const st = e.target.closest('[data-star]');
-    if (!st) {
-      const card = e.target.closest('[data-g].card');
-      if (card && (location.hash || '#/saved') === '#/saved') location.hash = '#/stop/' + encodeURIComponent(card.dataset.g);
+    const pin = e.target.closest('[data-trip]');
+    if (pin) {
+      const [r, d] = pin.dataset.trip.split('|');
+      toggleTrip(pin.dataset.gk, r, d, pin.dataset.dest || '');
+      pin.classList.toggle('on', isTripSaved(pin.dataset.gk, r, d));
       return;
     }
-    const k = st.dataset.star;
-    toggleSave(k);
-    st.classList.toggle('on', saved.includes(k));
-    if ((location.hash || '#/saved') === '#/saved' && !saved.includes(k)) renderSaved();
+
+    const untrip = e.target.closest('[data-untrip]');
+    if (untrip) {
+      const t = trips()[+untrip.dataset.untrip];
+      if (t) { toggleTrip(t.k, t.r, t.d); renderSaved(); }
+      return;
+    }
+
+    const star = e.target.closest('[data-star]');
+    if (star) {
+      toggleStop(star.dataset.star);
+      star.classList.toggle('on', isStopSaved(star.dataset.star));
+      if ((location.hash || '#/saved') === '#/saved') renderSaved();
+      return;
+    }
+
+    const tripLink = e.target.closest('[data-tr]');
+    if (tripLink) {
+      const t = trips()[+tripLink.dataset.tr];
+      if (t) location.hash = '#/stop/' + encodeURIComponent(t.k);
+      return;
+    }
+
+    const link = e.target.closest('[data-g]');
+    if (link) { location.hash = '#/stop/' + encodeURIComponent(link.dataset.g); return; }
   });
 
   $refresh.onclick = async () => {
@@ -406,8 +531,9 @@
     try {
       const h = location.hash || '#/saved';
       const m = h.match(/^#\/stop\/(.+)$/);
+      groupCache.clear(); jsonCache.clear();
       if (m) await loadGroupRows(GROUP_BY_KEY.get(decodeURIComponent(m[1])));
-      else if (!h.startsWith('#/search')) await refreshCards();
+      else if (!h.startsWith('#/search')) await refreshAll();
       else runSearch(document.getElementById('q').value.trim());
     } finally { setTimeout(() => $refresh.classList.remove('spin'), 500); }
   };
@@ -422,7 +548,7 @@
       const h = location.hash || '#/saved';
       const m = h.match(/^#\/stop\/(.+)$/);
       if (m) loadGroupRows(GROUP_BY_KEY.get(decodeURIComponent(m[1])));
-      else if (!h.startsWith('#/search')) refreshCards();
+      else if (!h.startsWith('#/search')) { groupCache.clear(); refreshAll(); }
     }, REFRESH_MS);
   }
 
@@ -439,12 +565,13 @@
     addEventListener('beforeinstallprompt', e => {
       e.preventDefault();
       deferred = e;
-      const hint = document.getElementById('install');
       if (standalone) return;
+      const hint = document.getElementById('install');
       hint.hidden = false;
       hint.querySelector('span').textContent = '加到主畫面，開 app 快啲';
-      hint.querySelector('button').textContent = '安裝';
-      hint.querySelector('button').onclick = async () => { hint.hidden = true; await deferred.prompt(); };
+      const btn = hint.querySelector('button');
+      btn.textContent = '安裝';
+      btn.onclick = async () => { hint.hidden = true; await deferred.prompt(); };
     });
     const hint = document.getElementById('install');
     if (!standalone && /iphone|ipad|ipod/i.test(navigator.userAgent) && !localStorage.getItem('buseta.nohint')) {

@@ -71,6 +71,16 @@ body{
 .muted{color:var(--ink2)}
 .warn{color:var(--warn)}
 .co.num{background:none;color:var(--ink2);padding:0;min-width:20px;text-align:right}
+.pin{
+  flex:0 0 auto; border:0; background:none; padding:0; width:24px; text-align:right;
+  font-size:15px; line-height:1; color:#ccd5dd; cursor:pointer;
+}
+.pin.on{color:#f5b301}
+@media (prefers-color-scheme: dark){ .pin{color:#3b4753} }
+.hint{font-size:11.5px; color:var(--ink2); text-align:center; padding:2px 4px 8px; line-height:1.5}
+.statichit{padding:0 10px 0 14px}
+.linkish{flex:1; min-width:0; background:none; border:0; text-align:left; color:var(--ink); font-size:15px; padding:12px 0; cursor:pointer}
+.triplink{cursor:pointer}
 .eta{
   font-weight:700; font-size:16px; font-variant-numeric:tabular-nums; color:var(--ink);
   min-width:34px; text-align:right;
