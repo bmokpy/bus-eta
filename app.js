@@ -256,8 +256,8 @@
       <div class="card setcard">
         <div class="setrow">
           <div class="grow">
-            <div class="setlabel">雙向班次合併</div>
-            <div class="meta">同一路線、同一站嘅兩個方向合併成一組</div>
+            <div class="setlabel">同一路線合併</div>
+            <div class="meta">同一路線嘅唔同方向／站合併成一組</div>
           </div>
           <button class="switch${prefs.groupDirs ? ' on' : ''}" id="sw-group" role="switch" aria-checked="${prefs.groupDirs}"><i></i></button>
         </div>
@@ -277,9 +277,10 @@
   }
 
   function dirTripRow(t, n) {
+    const g = GROUP_BY_KEY.get(t.k);
     return `<li class="row triplink dirrow" data-tr="${n}">
       <span class="arrow">${t.d === 'O' ? '→' : '←'}</span>
-      <span class="dest">${esc(t.dest || '')}</span>
+      <span class="dest">${esc(t.dest || '')}<div class="sub">${esc(g.name)}</div></span>
       <span class="etas">…</span>
       <button class="pin on" data-untrip="${n}" aria-label="移除">★</button>
     </li>`;
@@ -290,18 +291,22 @@
     if (!prefs.groupDirs) return list.map(flatTripRow).join('');
     const order = [], byKey = new Map();
     list.forEach((t, n) => {
-      const k = t.k + '|' + t.r;
+      const k = t.k.split('|')[0] + '|' + t.r;        // company + route number: any stop, any direction
       if (!byKey.has(k)) { byKey.set(k, []); order.push(k); }
       byKey.get(k).push({ t, n });
     });
     return order.map(k => {
       const items = byKey.get(k);
       if (items.length === 1) return flatTripRow(items[0].t, items[0].n);
-      const g = GROUP_BY_KEY.get(items[0].t.k);
-      const sorted = items.slice().sort((a, b) => (a.t.d === b.t.d ? 0 : a.t.d === 'O' ? -1 : 1));
+      const g0 = GROUP_BY_KEY.get(items[0].t.k);
+      const sorted = items.slice().sort((a, b) =>
+        (a.t.d === b.t.d ? 0 : a.t.d === 'O' ? -1 : 1) ||
+        GROUP_BY_KEY.get(a.t.k).name.localeCompare(GROUP_BY_KEY.get(b.t.k).name, 'zh-Hant'));
+      const dests = [...new Set(items.map(x => x.t.dest).filter(Boolean))];
+      const places = new Set(items.map(x => x.t.k)).size;
       return `<li class="ghead">
-          <span class="badge ${COC[g.co]}">${esc(items[0].t.r)}</span>
-          <span class="gname" data-rk="${esc(items[0].t.rk || '')}" data-gk="${esc(g.key)}">${esc(g.name)}</span>
+          <span class="badge ${COC[g0.co]}">${esc(items[0].t.r)}</span>
+          <span class="gname" data-rk="${esc(items[0].t.rk || '')}" data-gk="${esc(items[0].t.k)}">${esc(dests.slice(0, 2).join(' · ') || CO[g0.co])}${places > 1 ? ' · ' + places + ' 個站' : ''}</span>
         </li>` + sorted.map(({ t, n }) => dirTripRow(t, n)).join('');
     }).join('');
   }
@@ -343,8 +348,9 @@
           const dest = r && r.dest ? r.dest : (t.dest || g.name);
           li.querySelector('.etas').innerHTML = r ? chips(r) : '<span class="eta none">—</span>';
           const destEl = li.querySelector('.dest'), sub = li.querySelector('.sub');
+          const grouped = li.classList.contains('dirrow');
           if (sub) {
-            destEl.childNodes[0].textContent = '往 ' + dest;
+            destEl.childNodes[0].textContent = (grouped ? '' : '往 ') + dest;
             sub.textContent = g.name;
           } else {
             destEl.textContent = dest;
