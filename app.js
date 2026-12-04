@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v8';
+  const BUILD = 'v9';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -552,14 +552,14 @@
         return `<div class="hit statichit${here && g.key === here ? ' here' : ''}">
           <span class="co num">${n + 1}</span>
           <button class="t linkish" data-g="${esc(g.key)}"><div class="n">${esc(g.name)}</div></button>
-          <span class="dur" data-dur="${n}">…</span>
+          <span class="dur"><span data-dur="${n}">…</span><span class="from" data-from="${n}"></span></span>
           <button class="pin ${on ? 'on' : ''}" data-trip="${esc(r.r + '|' + r.b)}" data-gk="${esc(g.key)}" data-dest="${esc(r.d || '')}" aria-label="收藏班次">★</button>
         </div>`;
       }).join('')}</div>`;
     document.getElementById('back').onclick = () => history.back();
     const mark = $view.querySelector('.hit.here');
     if (mark) mark.scrollIntoView({ block: 'center' });
-    fillDurations(r);
+    fillDurations(r, here);
   }
 
   /* ---------- running-time estimate (first stop → each stop) ---------- */
@@ -620,16 +620,27 @@
     return mins;
   }
 
-  async function fillDurations(r) {
+  async function fillDurations(r, here) {
     const key = r.k;
     const totalEl = document.getElementById('total');
+    const hIdx = here ? r.p.findIndex(i => STOP_GROUP[i].key === here) : -1;
     const paint = mins => {
       $view.querySelectorAll('[data-dur]').forEach(el => {
-        const m = mins[+el.dataset.dur];
+        const n = +el.dataset.dur;
+        const m = mins[n];
         el.textContent = m == null ? '' : (m < 0.5 ? '起點' : '約 ' + Math.round(m) + ' 分');
+        const f = $view.querySelector(`[data-from="${n}"]`);
+        if (!f) return;
+        if (hIdx < 0 || n < hIdx) { f.textContent = ''; return; }
+        const d = mins[n] - mins[hIdx];
+        f.textContent = d < 0.5 ? '由此站' : '＋' + Math.round(d) + ' 分';
       });
       if (totalEl) {
-        totalEl.innerHTML = `${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'} · 全程約 <b>${Math.round(mins[mins.length - 1])} 分</b> · 撳站名睇到站時間`;
+        const total = Math.round(mins[mins.length - 1]);
+        const rest = hIdx >= 0 ? Math.round(mins[mins.length - 1] - mins[hIdx]) : null;
+        totalEl.innerHTML = `${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'} · 全程約 <b>${total} 分</b>`
+          + (rest != null ? ` · 由呢站去總站約 <b>${rest} 分</b>` : '')
+          + ' · 撳站名睇到站時間';
       }
     };
 
