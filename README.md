@@ -69,6 +69,12 @@ python3 -m http.server 8731
 
 已釘班次同站點每 15 秒自動更新一次。
 
+## 地圖
+
+站名右邊有「📍 地圖」掣，開 Google Maps universal link
+（`google.com/maps/search/?api=1&query=<lat>,<lng>`，取同一站組各月台嘅中心點），
+手機上會直接開 Google Maps app。
+
 ## 更新路線資料
 
 ```bash

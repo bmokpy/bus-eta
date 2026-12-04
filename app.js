@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v9';
+  const BUILD = 'v10';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -213,6 +213,23 @@
     return best;
   }
   const fmtDist = m => m == null ? '' : m < 1000 ? Math.round(m) + ' 米' : (m / 1000).toFixed(1) + ' 公里';
+
+  /** Google Maps universal link for a stop group (centroid of its platforms). */
+  function mapLink(g) {
+    let lat = 0, lon = 0, n = 0;
+    for (const i of g.members) {
+      const s = STOPS[i];
+      if (!s[4]) continue;
+      lat += s[4]; lon += s[5]; n++;
+    }
+    if (!n) return '';
+    return `https://www.google.com/maps/search/?api=1&query=${(lat / n).toFixed(6)}%2C${(lon / n).toFixed(6)}`;
+  }
+  const mapBtn = g => {
+    const u = mapLink(g);
+    return u ? `<a class="mapbtn" href="${u}" target="_blank" rel="noopener" aria-label="喺 Google 地圖睇位置">
+      <svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><path d="M12 2.2c-3.9 0-7 3.1-7 7 0 5.2 7 12.6 7 12.6s7-7.4 7-12.6c0-3.9-3.1-7-7-7zm0 9.6a2.6 2.6 0 110-5.2 2.6 2.6 0 010 5.2z" fill="currentColor"/></svg>地圖</a>` : '';
+  };
   const routeSummary = g => {
     const seen = new Set();
     for (const r of g.routes) seen.add(r.r);
@@ -244,7 +261,7 @@
       return `<div class="card" data-g="${esc(g.key)}">
         <div class="card-h">
           <div class="grow">
-            <h2>${esc(g.name)}</h2>
+            <h2>${esc(g.name)}${mapBtn(g)}</h2>
             <div class="meta">${esc(CO[g.co])}${g.members.length > 1 ? ' · ' + g.members.length + ' 個月台' : ''}${d != null ? ' · ' + fmtDist(d) : ''}</div>
           </div>
           <button class="star on" data-star="${esc(g.key)}" aria-label="移除">★</button>
@@ -410,7 +427,7 @@
       <div class="card">
         <div class="card-h">
           <div class="grow">
-            <h2>${esc(g.name)}</h2>
+            <h2>${esc(g.name)}${mapBtn(g)}</h2>
             <div class="meta">${esc(g.nameEn)}${g.members.length > 1 ? ' · ' + g.members.length + ' 個月台' : ''}${d != null ? ' · ' + fmtDist(d) : ''}</div>
           </div>
           <button class="star ${isStopSaved(key) ? 'on' : ''}" id="star" aria-label="收藏成個站">★</button>
@@ -684,6 +701,7 @@
   });
 
   $view.addEventListener('click', e => {
+    if (e.target.closest('a[href]')) return;      // let map links through untouched
     const pin = e.target.closest('[data-trip]');
     if (pin) {
       const [r, d] = pin.dataset.trip.split('|');
