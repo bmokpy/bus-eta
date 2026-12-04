@@ -10,6 +10,7 @@
   const COC = { K: 'kmb', C: 'ctb' };
   const SAVED_KEY = 'buseta.saved.v2';
   const OLD_KEY = 'buseta.saved.v1';
+  const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 30000;
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
@@ -17,6 +18,13 @@
   let STOPS = [], ROUTES = [], ROUTE_BY_KEY = new Map(), STOP_ROUTES = [];
   let GROUPS = [], GROUP_BY_KEY = new Map(), STOP_GROUP = [];
   let saved = [], geo = null, timer = null, seq = 0;
+  let prefs = { groupDirs: true };
+
+  function readPrefs() {
+    try { prefs = Object.assign({ groupDirs: true }, JSON.parse(localStorage.getItem(PREF_KEY) || '{}')); }
+    catch { prefs = { groupDirs: true }; }
+  }
+  const writePrefs = () => localStorage.setItem(PREF_KEY, JSON.stringify(prefs));
 
   const $view = document.getElementById('view');
   const $refresh = document.getElementById('refresh');
@@ -225,17 +233,9 @@
     const tripHtml = myTrips.length ? `<div class="card">
       <div class="card-h"><div class="grow">
         <h2>我嘅班次</h2>
-        <div class="meta">${myTrips.length} 條釘實嘅路線</div>
+        <div class="meta">${myTrips.length} 個已釘班次</div>
       </div></div>
-      <ul class="rows">${myTrips.map((t, n) => {
-        const g = GROUP_BY_KEY.get(t.k);
-        return `<li class="row triplink" data-tr="${n}" data-rk="${esc(t.rk || '')}">
-          <span class="badge ${COC[g.co]}">${esc(t.r)}</span>
-          <span class="dest">往 ${esc(t.dest || g.name)}<div class="sub">${esc(g.name)}</div></span>
-          <span class="etas">…</span>
-          <button class="pin on" data-untrip="${n}" aria-label="移除">★</button>
-        </li>`;
-      }).join('')}</ul>
+      <ul class="rows">${tripsRows(myTrips)}</ul>
     </div>` : '';
 
     const stopHtml = myStops.map(x => {
@@ -252,8 +252,58 @@
       </div>`;
     }).join('');
 
-    $view.innerHTML = tripHtml + stopHtml + '<div class="updated" id="stamp"></div>';
+    $view.innerHTML = tripHtml + stopHtml + `
+      <div class="card setcard">
+        <div class="setrow">
+          <div class="grow">
+            <div class="setlabel">雙向班次合併</div>
+            <div class="meta">同一路線、同一站嘅兩個方向合併成一組</div>
+          </div>
+          <button class="switch${prefs.groupDirs ? ' on' : ''}" id="sw-group" role="switch" aria-checked="${prefs.groupDirs}"><i></i></button>
+        </div>
+      </div>
+      <div class="updated" id="stamp"></div>`;
     refreshAll();
+  }
+
+  function flatTripRow(t, n) {
+    const g = GROUP_BY_KEY.get(t.k);
+    return `<li class="row triplink" data-tr="${n}">
+      <span class="badge ${COC[g.co]}">${esc(t.r)}</span>
+      <span class="dest">往 ${esc(t.dest || g.name)}<div class="sub">${esc(g.name)}</div></span>
+      <span class="etas">…</span>
+      <button class="pin on" data-untrip="${n}" aria-label="移除">★</button>
+    </li>`;
+  }
+
+  function dirTripRow(t, n) {
+    return `<li class="row triplink dirrow" data-tr="${n}">
+      <span class="arrow">${t.d === 'O' ? '→' : '←'}</span>
+      <span class="dest">${esc(t.dest || '')}</span>
+      <span class="etas">…</span>
+      <button class="pin on" data-untrip="${n}" aria-label="移除">★</button>
+    </li>`;
+  }
+
+  /** Rows for 我嘅班次: both directions of one route at one stop become one labelled group. */
+  function tripsRows(list) {
+    if (!prefs.groupDirs) return list.map(flatTripRow).join('');
+    const order = [], byKey = new Map();
+    list.forEach((t, n) => {
+      const k = t.k + '|' + t.r;
+      if (!byKey.has(k)) { byKey.set(k, []); order.push(k); }
+      byKey.get(k).push({ t, n });
+    });
+    return order.map(k => {
+      const items = byKey.get(k);
+      if (items.length === 1) return flatTripRow(items[0].t, items[0].n);
+      const g = GROUP_BY_KEY.get(items[0].t.k);
+      const sorted = items.slice().sort((a, b) => (a.t.d === b.t.d ? 0 : a.t.d === 'O' ? -1 : 1));
+      return `<li class="ghead">
+          <span class="badge ${COC[g.co]}">${esc(items[0].t.r)}</span>
+          <span class="gname" data-rk="${esc(items[0].t.rk || '')}" data-gk="${esc(g.key)}">${esc(g.name)}</span>
+        </li>` + sorted.map(({ t, n }) => dirTripRow(t, n)).join('');
+    }).join('');
   }
 
   const groupCache = new Map();
@@ -290,8 +340,15 @@
           if (!li) continue;
           const t = list[n];
           const r = rows.find(x => x.route === t.r && x.dir === t.d);
+          const dest = r && r.dest ? r.dest : (t.dest || g.name);
           li.querySelector('.etas').innerHTML = r ? chips(r) : '<span class="eta none">—</span>';
-          li.querySelector('.dest').childNodes[0].textContent = '往 ' + (r && r.dest ? r.dest : g.name);
+          const destEl = li.querySelector('.dest'), sub = li.querySelector('.sub');
+          if (sub) {
+            destEl.childNodes[0].textContent = '往 ' + dest;
+            sub.textContent = g.name;
+          } else {
+            destEl.textContent = dest;
+          }
         }
       } catch {
         for (const n of ns) {
@@ -528,6 +585,19 @@
       return;
     }
 
+    if (e.target.closest('#sw-group')) {
+      prefs.groupDirs = !prefs.groupDirs;
+      writePrefs();
+      renderSaved();
+      return;
+    }
+
+    const ghead = e.target.closest('.gname');
+    if (ghead) {
+      if (ghead.dataset.rk) location.hash = '#/route/' + encodeURIComponent(ghead.dataset.rk) + '?s=' + encodeURIComponent(ghead.dataset.gk);
+      return;
+    }
+
     const untrip = e.target.closest('[data-untrip]');
     if (untrip) {
       const t = trips()[+untrip.dataset.untrip];
@@ -619,6 +689,7 @@
     try {
       await loadDb();
       buildGroups();
+      readPrefs();
       readSaved();
       route();
       autotick();

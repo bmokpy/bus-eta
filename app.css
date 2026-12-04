@@ -81,6 +81,23 @@ body{
 .statichit{padding:0 10px 0 14px}
 .linkish{flex:1; min-width:0; background:none; border:0; text-align:left; color:var(--ink); font-size:15px; padding:12px 0; cursor:pointer}
 .triplink{cursor:pointer}
+.ghead{display:flex; align-items:center; gap:10px; padding:13px 8px 5px; border-top:1px solid var(--line)}
+.ghead:first-child{border-top:0; padding-top:9px}
+.gname{font-size:13px; color:var(--ink2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer}
+.dirrow{border-top:0; padding-top:6px; padding-bottom:6px}
+.arrow{flex:0 0 auto; width:22px; text-align:center; color:var(--ink2); font-size:15px}
+.setrow{display:flex; align-items:center; gap:12px; padding:14px}
+.setlabel{font-size:14.5px; font-weight:600}
+.switch{
+  flex:0 0 auto; width:46px; height:28px; border-radius:14px; border:0; padding:0;
+  background:var(--line); position:relative; cursor:pointer; transition:background .18s;
+}
+.switch i{
+  position:absolute; top:3px; left:3px; width:22px; height:22px; border-radius:50%;
+  background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.25); transition:transform .18s;
+}
+.switch.on{background:var(--accent)}
+.switch.on i{transform:translateX(18px)}
 .rowlink{cursor:pointer}
 .rowlink:active{background:var(--accent-soft)}
 .chev{flex:0 0 auto; color:var(--ink2); font-size:17px; line-height:1; margin-left:-2px}
