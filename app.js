@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v12';
+  const BUILD = 'v13';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -475,7 +475,7 @@
   function renderSearch() {
     $view.innerHTML = `
       <div class="searchbox">
-        <input id="q" type="search" placeholder="路線號 / 站名（例：87D、馬鞍山）" autocapitalize="characters" autocomplete="off" enterkeyhint="search">
+        <input id="q" type="search" placeholder="路線號 / 站名 / 兩地（例：屯門 美孚）" autocapitalize="characters" autocomplete="off" enterkeyhint="search">
         <button class="pill" id="near">附近</button>
       </div>
       <div id="results"></div>`;
@@ -486,9 +486,74 @@
     setTimeout(() => q.focus(), 60);
   }
 
+  /** Routes whose stop list contains every token (e.g. 屯門 + 美孚). */
+  function routesTouching(tokens) {
+    const sets = tokens.map(tk => {
+      const t = tk.toLowerCase(), set = new Set();
+      for (let i = 0; i < STOPS.length; i++) {
+        const name = ((STOPS[i][2] || '') + ' ' + (STOPS[i][3] || '')).toLowerCase();
+        if (name.includes(t)) set.add(i);
+      }
+      return set;
+    });
+    const hits = [];
+    for (const r of ROUTES) {
+      const pos = [];
+      let ok = true;
+      for (const set of sets) {
+        let hit = -1;
+        for (let n = 0; n < r.p.length; n++) if (set.has(r.p[n])) { hit = n; break; }
+        if (hit < 0) { ok = false; break; }
+        pos.push(hit);
+      }
+      if (ok) hits.push({ r, pos });
+    }
+    // routes that visit the places in the typed order first
+    hits.sort((a, b) => {
+      const aAsc = a.pos.every((v, i) => i === 0 || v > a.pos[i - 1]) ? 0 : 1;
+      const bAsc = b.pos.every((v, i) => i === 0 || v > b.pos[i - 1]) ? 0 : 1;
+      return aAsc - bAsc || a.r.r.localeCompare(b.r.r, 'en', { numeric: true }) || a.r.co.localeCompare(b.r.co);
+    });
+    return hits;
+  }
+
+  function renderPairSearch(box, tokens) {
+    const hits = routesTouching(tokens);
+    const seen = new Set();
+    const list = [];
+    for (const h of hits) {
+      const k = h.r.co + '|' + h.r.r + '|' + h.r.b;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      list.push(h);
+      if (list.length === 20) break;
+    }
+    const label = tokens.map(esc).join(' + ');
+    if (!list.length) {
+      box.innerHTML = `<div class="empty"><b>冇路線同時途經</b>「${label}」<br>試下用站名關鍵字，或者分開逐個搵。</div>`;
+      return;
+    }
+    box.innerHTML = `<div class="sec-title">同時途經「${label}」（${hits.length} 條，顯示 ${list.length}）</div>
+      <div class="group">${list.map(h => {
+        const r = h.r, lb = labels(r);
+        const marks = h.pos.map((n, i) => `${esc(tokens[i])}：${esc(STOP_GROUP[r.p[n]].name)} <span class="seq">#${n + 1}</span>`).join('　');
+        return `<button class="hit pairhit" data-route="${esc(r.k)}" data-here="${esc(STOP_GROUP[r.p[h.pos[0]]].key)}">
+          <span class="co ${COC[r.co]}">${CO[r.co]}</span>
+          <span class="t"><div class="n"><b>${esc(r.r)}</b>　${esc(lb.o)} → ${esc(lb.d)}</div>
+          <div class="s">${marks}</div></span>
+        </button>`;
+      }).join('')}</div>`;
+    box.querySelectorAll('[data-route]').forEach(b => b.onclick = () => {
+      const here = b.dataset.here;
+      location.hash = '#/route/' + encodeURIComponent(b.dataset.route) + (here ? '?s=' + encodeURIComponent(here) : '');
+    });
+  }
+
   function runSearch(term) {
     const box = document.getElementById('results');
     if (!term) { nearby(); return; }
+    const tokens = term.trim().split(/[\s,，、]+/).filter(Boolean);
+    if (tokens.length >= 2) { renderPairSearch(box, tokens); return; }
     const t = term.toLowerCase();
 
     // rank matches, then de-dupe directions: KMB used to fill all 8 slots before Citybus got a look in

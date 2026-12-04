@@ -110,6 +110,9 @@ body{
   font-size:11.5px; color:var(--ink2); font-variant-numeric:tabular-nums; white-space:nowrap;
 }
 .dur .from{font-size:10.5px; color:var(--accent); min-height:0}
+.pairhit{align-items:flex-start}
+.pairhit .t .s{white-space:normal; line-height:1.45; margin-top:2px}
+.seq{color:var(--ink2); opacity:.75; font-size:11px}
 .chev{flex:0 0 auto; color:var(--ink2); font-size:17px; line-height:1; margin-left:-2px}
 .hit.here{background:var(--accent-soft)}
 .hit.here .n{font-weight:700; color:var(--accent)}
