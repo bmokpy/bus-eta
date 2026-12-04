@@ -11,7 +11,7 @@
   const SAVED_KEY = 'buseta.saved.v2';
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
-  const REFRESH_MS = 30000;
+  const REFRESH_MS = 15000;
   const BUILD = 'v7';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
@@ -543,7 +543,7 @@
       <div class="card">
         <div class="card-h"><div class="grow">
           <h2>${esc(r.r)}　${esc(r.o || '')} → ${esc(r.d || '')}</h2>
-          <div class="meta">${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'} · 撳站名睇到站時間，☆ 收藏班次</div>
+          <div class="meta"><span id="total">${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'} · 撳站名睇到站時間</span></div>
         </div></div>
       </div>
       <div class="group">${r.p.map((i, n) => {
@@ -552,12 +552,98 @@
         return `<div class="hit statichit${here && g.key === here ? ' here' : ''}">
           <span class="co num">${n + 1}</span>
           <button class="t linkish" data-g="${esc(g.key)}"><div class="n">${esc(g.name)}</div></button>
+          <span class="dur" data-dur="${n}">…</span>
           <button class="pin ${on ? 'on' : ''}" data-trip="${esc(r.r + '|' + r.b)}" data-gk="${esc(g.key)}" data-dest="${esc(r.d || '')}" aria-label="收藏班次">★</button>
         </div>`;
       }).join('')}</div>`;
     document.getElementById('back').onclick = () => history.back();
     const mark = $view.querySelector('.hit.here');
     if (mark) mark.scrollIntoView({ block: 'center' });
+    fillDurations(r);
+  }
+
+  /* ---------- running-time estimate (first stop → each stop) ---------- */
+  const durCache = new Map();
+
+  /** Seconds between two stops on the ground. */
+  function segDist(a, b) {
+    if (!a[4] || !b[4]) return null;
+    return dist({ lat: a[4], lon: a[5] }, { lat: b[4], lon: b[5] });
+  }
+
+  async function stopEtas(r, idxs) {
+    // per stop seq -> [ms]
+    const out = idxs.map(() => []);
+    if (r.co === 'K') {
+      const j = await getJson(`https://data.etabus.gov.hk/v1/transport/kmb/route-eta/${encodeURIComponent(r.r)}/${encodeURIComponent(r.s || '1')}`);
+      const bySeq = new Map();
+      for (const e of (j.data || [])) {
+        if (e.dir !== r.b || !e.eta) continue;
+        const k = +e.seq;
+        if (!bySeq.has(k)) bySeq.set(k, []);
+        bySeq.get(k).push(Date.parse(e.eta));
+      }
+      idxs.forEach((_, n) => { out[n] = bySeq.get(n + 1) || []; });
+    } else {
+      const res = await Promise.all(idxs.map(async i => {
+        try { return await getJson(API.ctbEta(STOPS[i][1], r.r)); } catch { return null; }
+      }));
+      res.forEach((j, n) => {
+        out[n] = (j && j.data ? j.data : []).filter(e => e.eta && e.dir === r.b).map(e => Date.parse(e.eta));
+      });
+    }
+    return out;
+  }
+
+  /** Minutes from the first stop to every stop: ETA deltas where a bus is visible in both
+   *  adjacent stops, otherwise a speed estimate from the stop distance. */
+  function estimateMinutes(r, etas) {
+    const idxs = r.p, mins = [0];
+    for (let n = 1; n < idxs.length; n++) {
+      const dKm = (segDist(STOPS[idxs[n - 1]], STOPS[idxs[n]]) || 0) / 1000;
+      const guess = Math.max(0.4, dKm / 21 * 60 + 0.35);             // ~21 km/h incl. dwell (HK urban)
+      const lo = Math.max(0.3, dKm / 45 * 60), hi = dKm / 8 * 60 + 2.5;
+      const cands = [];
+      for (const a of etas[n - 1]) for (const b of etas[n]) {
+        const m = (b - a) / 60000;
+        if (m >= lo && m <= hi) cands.push(m);
+      }
+      let seg;
+      if (cands.length) {
+        cands.sort((x, y) => x - y);
+        seg = cands[Math.floor(cands.length / 2)];
+      } else {
+        seg = guess;                                                  // late night / sparse data
+      }
+      mins.push(mins[n - 1] + seg);
+    }
+    return mins;
+  }
+
+  async function fillDurations(r) {
+    const key = r.k;
+    const totalEl = document.getElementById('total');
+    const paint = mins => {
+      $view.querySelectorAll('[data-dur]').forEach(el => {
+        const m = mins[+el.dataset.dur];
+        el.textContent = m == null ? '' : (m < 0.5 ? '起點' : '約 ' + Math.round(m) + ' 分');
+      });
+      if (totalEl) {
+        totalEl.innerHTML = `${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'} · 全程約 <b>${Math.round(mins[mins.length - 1])} 分</b> · 撳站名睇到站時間`;
+      }
+    };
+
+    const cached = durCache.get(key);
+    if (cached && Date.now() - cached.t < 120000) { paint(cached.mins); return; }
+
+    try {
+      const etas = await stopEtas(r, r.p);
+      const mins = estimateMinutes(r, etas);
+      durCache.set(key, { t: Date.now(), mins });
+      if (document.getElementById('total') && $view.querySelector('[data-dur]')) paint(mins);
+    } catch {
+      $view.querySelectorAll('[data-dur]').forEach(el => { el.textContent = ''; });
+    }
   }
 
   /* ---------- router ---------- */
@@ -691,25 +777,6 @@
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
         .then(r => r.update()).catch(() => {});
-    }
-
-    const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
-    let deferred = null;
-    addEventListener('beforeinstallprompt', e => {
-      e.preventDefault();
-      deferred = e;
-      if (standalone) return;
-      const hint = document.getElementById('install');
-      hint.hidden = false;
-      hint.querySelector('span').textContent = '加到主畫面，開 app 快啲';
-      const btn = hint.querySelector('button');
-      btn.textContent = '安裝';
-      btn.onclick = async () => { hint.hidden = true; await deferred.prompt(); };
-    });
-    const hint = document.getElementById('install');
-    if (!standalone && /iphone|ipad|ipod/i.test(navigator.userAgent) && !localStorage.getItem('buseta.nohint')) {
-      hint.hidden = false;
-      document.getElementById('install-x').onclick = () => { hint.hidden = true; localStorage.setItem('buseta.nohint', '1'); };
     }
 
     $view.innerHTML = '<div class="empty">載入路線資料…</div>';
