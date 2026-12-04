@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v10';
+  const BUILD = 'v12';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -230,6 +230,10 @@
     return u ? `<a class="mapbtn" href="${u}" target="_blank" rel="noopener" aria-label="喺 Google 地圖睇位置">
       <svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true"><path d="M12 2.2c-3.9 0-7 3.1-7 7 0 5.2 7 12.6 7 12.6s7-7.4 7-12.6c0-3.9-3.1-7-7-7zm0 9.6a2.6 2.6 0 110-5.2 2.6 2.6 0 010 5.2z" fill="currentColor"/></svg>地圖</a>` : '';
   };
+  const labels = r => (r.co === 'C' && r.b === 'I')
+    ? { o: r.d || '', d: r.o || '' }
+    : { o: r.o || '', d: r.d || '' };
+
   const routeSummary = g => {
     const seen = new Set();
     for (const r of g.routes) seen.add(r.r);
@@ -487,10 +491,36 @@
     if (!term) { nearby(); return; }
     const t = term.toLowerCase();
 
-    const routes = ROUTES.filter(r =>
-      r.r.toLowerCase() === t || r.r.toLowerCase().startsWith(t) ||
-      (r.d || '').toLowerCase().includes(t) || (r.o || '').toLowerCase().includes(t)
-    ).slice(0, 8);
+    // rank matches, then de-dupe directions: KMB used to fill all 8 slots before Citybus got a look in
+    const scored = [];
+    for (const r of ROUTES) {
+      const rn = r.r.toLowerCase();
+      let score = -1;
+      if (rn === t) score = 0;
+      else if (rn.startsWith(t)) score = 1;
+      else if ((r.d || '').toLowerCase().includes(t)) score = 2;
+      else if ((r.o || '').toLowerCase().includes(t)) score = 3;
+      if (score >= 0) scored.push([score, r]);
+    }
+    scored.sort((a, b) => a[0] - b[0]
+      || a[1].r.localeCompare(b[1].r, 'en', { numeric: true })
+      || a[1].co.localeCompare(b[1].co));
+    const seenDir = new Set();
+    const uniq = [];
+    for (const [score, r] of scored) {
+      const k = r.co + '|' + r.r + '|' + r.b;
+      if (seenDir.has(k)) continue;              // same route+direction via another service type
+      seenDir.add(k);
+      uniq.push([score, r]);
+    }
+    // fair split: never let one operator fill every slot
+    const pick = co => uniq.filter(x => x[1].co === co).slice(0, 6);
+    const routes = [...pick('K'), ...pick('C')]
+      .sort((a, b) => a[0] - b[0]
+        || a[1].r.localeCompare(b[1].r, 'en', { numeric: true })
+        || a[1].co.localeCompare(b[1].co))
+      .slice(0, 12)
+      .map(x => x[1]);
 
     let groups = GROUPS.filter(g => {
       const tc = g.name.toLowerCase(), en = (g.nameEn || '').toLowerCase();
@@ -507,7 +537,7 @@
       (routes.length ? `<div class="sec-title">路線</div><div class="group">${routes.map(r => `
         <button class="hit" data-route="${esc(r.k)}">
           <span class="co ${COC[r.co]}">${CO[r.co]}</span>
-          <span class="t"><div class="n"><b>${esc(r.r)}</b>　${esc(r.o || '')} → ${esc(r.d || '')}</div>
+          <span class="t"><div class="n"><b>${esc(r.r)}</b>　${esc(labels(r).o)} → ${esc(labels(r).d)}</div>
           <div class="s">${r.p.length} 個站</div></span>
         </button>`).join('')}</div>` : '')
       + (groups.length ? `<div class="sec-title">車站</div><div class="group">${groups.map(g => {
@@ -532,10 +562,15 @@
     const box = document.getElementById('results');
     if (!navigator.geolocation) { box.innerHTML = '<div class="empty">此瀏覽器不支援定位，可以直接搜尋站名。</div>'; return; }
     box.innerHTML = '<div class="empty">定位中…</div>';
-    const fallback = setTimeout(() => { if (!geo) box.innerHTML = '<div class="empty"><b>攞唔到位置</b>可以喺上面搜尋站名，或者喺手機設定開啟定位。</div>'; }, 9000);
+    const idle = () => { const q = document.getElementById('q'); return !q || !q.value.trim(); };
+    const fallback = setTimeout(() => {
+      if (!geo && idle()) box.innerHTML = '<div class="empty"><b>攞唔到位置</b>可以喺上面搜尋站名，或者喺手機設定開啟定位。</div>';
+    }, 9000);
     navigator.geolocation.getCurrentPosition(p => {
       clearTimeout(fallback);
       geo = { lat: p.coords.latitude, lon: p.coords.longitude };
+      const q = document.getElementById('q');
+      if (q && q.value.trim()) { runSearch(q.value.trim()); return; }
       const scored = GROUPS.map(g => [groupDist(g), g]).filter(([d]) => d != null);
       scored.sort((a, b) => a[0] - b[0]);
       box.innerHTML = `<div class="sec-title">最近嘅站</div><div class="group">${scored.slice(0, 12).map(([d, g]) => `
@@ -547,7 +582,7 @@
       wireHits(box);
     }, () => {
       clearTimeout(fallback);
-      box.innerHTML = '<div class="empty"><b>攞唔到位置</b>可以喺上面直接搜尋站名，或者喺瀏覽器設定開啟定位。</div>';
+      if (idle()) box.innerHTML = '<div class="empty"><b>攞唔到位置</b>可以喺上面直接搜尋站名，或者喺瀏覽器設定開啟定位。</div>';
     }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
   }
 
@@ -559,7 +594,7 @@
       <div class="backline"><button id="back">‹ 返回</button><span class="t">${esc(CO[r.co])} ${esc(r.r)}</span></div>
       <div class="card">
         <div class="card-h"><div class="grow">
-          <h2>${esc(r.r)}　${esc(r.o || '')} → ${esc(r.d || '')}</h2>
+          <h2>${esc(r.r)}　${esc(labels(r).o)} → ${esc(labels(r).d)}</h2>
           <div class="meta"><span id="total">${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'} · 撳站名睇到站時間</span></div>
         </div></div>
       </div>
