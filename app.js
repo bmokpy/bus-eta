@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v13';
+  const BUILD = 'v14';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -579,12 +579,12 @@
       uniq.push([score, r]);
     }
     // fair split: never let one operator fill every slot
-    const pick = co => uniq.filter(x => x[1].co === co).slice(0, 6);
+    const pick = co => uniq.filter(x => x[1].co === co).slice(0, 20);   // up to 20 per operator
     const routes = [...pick('K'), ...pick('C')]
       .sort((a, b) => a[0] - b[0]
         || a[1].r.localeCompare(b[1].r, 'en', { numeric: true })
         || a[1].co.localeCompare(b[1].co))
-      .slice(0, 12)
+      .slice(0, 40)
       .map(x => x[1]);
 
     let groups = GROUPS.filter(g => {
