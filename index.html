@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-HK">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>巴士到站</title>
+<meta name="theme-color" content="#0b7a58">
+<meta name="description" content="香港巴士實時到站時間 — 九巴、城巴">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">巴士到站</div>
+  <button id="refresh" class="iconbtn" aria-label="更新">⟳</button>
+</header>
+
+<div id="offline" class="banner" hidden>離線中 · 顯示最後更新資料</div>
+<div id="install" class="banner install" hidden>
+  <span>加到主畫面：分享 → 「加入主畫面」</span><button id="install-x">✕</button>
+</div>
+
+<main id="view" class="view"></main>
+
+<nav class="tabbar">
+  <button data-tab="saved" class="tab active"><span>★</span>我嘅站</button>
+  <button data-tab="search" class="tab"><span>⌕</span>搜尋</button>
+</nav>
+
+<script src="app.js"></script>
+</body>
+</html>
