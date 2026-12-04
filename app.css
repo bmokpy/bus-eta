@@ -81,6 +81,11 @@ body{
 .statichit{padding:0 10px 0 14px}
 .linkish{flex:1; min-width:0; background:none; border:0; text-align:left; color:var(--ink); font-size:15px; padding:12px 0; cursor:pointer}
 .triplink{cursor:pointer}
+.rowlink{cursor:pointer}
+.rowlink:active{background:var(--accent-soft)}
+.chev{flex:0 0 auto; color:var(--ink2); font-size:17px; line-height:1; margin-left:-2px}
+.hit.here{background:var(--accent-soft)}
+.hit.here .n{font-weight:700; color:var(--accent)}
 .eta{
   font-weight:700; font-size:16px; font-variant-numeric:tabular-nums; color:var(--ink);
   min-width:34px; text-align:right;

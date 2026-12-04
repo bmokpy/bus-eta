@@ -83,6 +83,9 @@
     }
     saved = raw.filter(x => x && ((x.t === 'stop' && GROUP_BY_KEY.has(x.k)) ||
       (x.t === 'trip' && GROUP_BY_KEY.has(x.k) && x.r)));
+    for (const t of saved) {
+      if (t.t === 'trip' && !t.rk) t.rk = routeKeyFor(GROUP_BY_KEY.get(t.k), t.r, t.d);
+    }
   }
   const writeSaved = () => localStorage.setItem(SAVED_KEY, JSON.stringify(saved));
 
@@ -90,14 +93,23 @@
   const isTripSaved = (k, r, d) => saved.some(x => x.t === 'trip' && x.k === k && x.r === r && x.d === d);
   const trips = () => saved.filter(x => x.t === 'trip');
 
+  /** Route key (company:route:bound:service_type) for a route+direction at this stop group. */
+  function routeKeyFor(g, route, dir) {
+    const memberSet = new Set(g.members);
+    const cands = ROUTES.filter(r => r.co === g.co && r.r === route && r.b === dir);
+    if (!cands.length) return '';
+    return (cands.find(r => r.p.some(i => memberSet.has(i))) || cands[0]).k;
+  }
+
   function toggleStop(k) {
     const i = saved.findIndex(x => x.t === 'stop' && x.k === k);
     if (i >= 0) saved.splice(i, 1); else saved.unshift({ t: 'stop', k });
     writeSaved();
   }
-  function toggleTrip(k, r, d, dest) {
+  function toggleTrip(k, r, d, dest, rk) {
     const i = saved.findIndex(x => x.t === 'trip' && x.k === k && x.r === r && x.d === d);
-    if (i >= 0) saved.splice(i, 1); else saved.unshift({ t: 'trip', k, r, d, dest: dest || '' });
+    if (i >= 0) saved.splice(i, 1);
+    else saved.unshift({ t: 'trip', k, r, d, rk: rk || '', dest: dest || '' });
     writeSaved();
   }
 
@@ -210,7 +222,7 @@
       </div></div>
       <ul class="rows">${myTrips.map((t, n) => {
         const g = GROUP_BY_KEY.get(t.k);
-        return `<li class="row triplink" data-tr="${n}">
+        return `<li class="row triplink" data-tr="${n}" data-rk="${esc(t.rk || '')}">
           <span class="badge">${esc(t.r)}</span>
           <span class="dest">往 ${esc(t.dest || g.name)}<div class="sub">${esc(g.name)}</div></span>
           <span class="etas">…</span>
@@ -292,10 +304,11 @@
       try {
         const rows = await groupRows(g);
         if (my !== seq) return;
-        ul.innerHTML = rows.slice(0, 5).map(r => `<li class="row">
+        ul.innerHTML = rows.slice(0, 5).map(r => `<li class="row rowlink" data-route="${esc(routeKeyFor(g, r.route, r.dir))}">
             <span class="badge">${esc(r.route)}</span>
             <span class="dest">${esc(r.dest || '')}</span>
             <span class="etas">${chips(r)}</span>
+            <span class="chev">›</span>
           </li>`).join('') || '<li class="row"><span class="dest muted">暫無班次資料</span></li>';
       } catch {
         if (my !== seq) return;
@@ -329,7 +342,7 @@
         </div>
         <ul class="rows" id="srows"><li class="row"><span class="dest muted">載入中…</span></li></ul>
       </div>
-      <div class="hint">撳路線右邊 ☆ 只收藏呢條線喺呢個站</div>
+      <div class="hint">撳路線一行 → 睇該路線全部站；撳右邊 ☆ → 只收藏呢條線喺呢個站</div>
       <div class="updated" id="stamp"></div>`;
 
     document.getElementById('back').onclick = () => history.back();
@@ -349,7 +362,7 @@
       if (my !== seq) return;
       ul.innerHTML = rows.map(r => {
         const on = isTripSaved(g.key, r.route, r.dir);
-        return `<li class="row">
+        return `<li class="row rowlink" data-route="${esc(routeKeyFor(g, r.route, r.dir))}">
           <span class="badge">${esc(r.route)}</span>
           <span class="dest">${esc(r.dest || '')}<div class="sub">${esc(CO[r.co])}</div></span>
           <span class="etas">${chips(r)}</span>
@@ -444,7 +457,7 @@
   }
 
   /* ---------- route page ---------- */
-  function renderRoute(key) {
+  function renderRoute(key, here) {
     const r = ROUTE_BY_KEY.get(key);
     if (!r) { location.hash = '#/search'; return; }
     $view.innerHTML = `
@@ -458,13 +471,15 @@
       <div class="group">${r.p.map((i, n) => {
         const g = STOP_GROUP[i];
         const on = isTripSaved(g.key, r.r, r.b);
-        return `<div class="hit statichit">
+        return `<div class="hit statichit${here && g.key === here ? ' here' : ''}">
           <span class="co num">${n + 1}</span>
           <button class="t linkish" data-g="${esc(g.key)}"><div class="n">${esc(g.name)}</div></button>
           <button class="pin ${on ? 'on' : ''}" data-trip="${esc(r.r + '|' + r.b)}" data-gk="${esc(g.key)}" data-dest="${esc(r.d || '')}" aria-label="收藏班次">★</button>
         </div>`;
       }).join('')}</div>`;
     document.getElementById('back').onclick = () => history.back();
+    const mark = $view.querySelector('.hit.here');
+    if (mark) mark.scrollIntoView({ block: 'center' });
   }
 
   /* ---------- router ---------- */
@@ -475,8 +490,10 @@
     if (h.startsWith('#/search')) setTab('search');
     else if (h.startsWith('#/saved')) setTab('saved');
     if (m) {
-      const arg = decodeURIComponent(m[2]);
-      if (m[1] === 'stop') renderStop(arg); else renderRoute(arg);
+      const [raw, qs] = m[2].split('?s=');
+      const arg = decodeURIComponent(raw);
+      if (m[1] === 'stop') renderStop(arg);
+      else renderRoute(arg, qs ? decodeURIComponent(qs) : '');
       return;
     }
     if (h.startsWith('#/search')) renderSearch();
@@ -495,7 +512,8 @@
     const pin = e.target.closest('[data-trip]');
     if (pin) {
       const [r, d] = pin.dataset.trip.split('|');
-      toggleTrip(pin.dataset.gk, r, d, pin.dataset.dest || '');
+      const gk = pin.dataset.gk, g = GROUP_BY_KEY.get(gk);
+      toggleTrip(gk, r, d, pin.dataset.dest || '', g ? routeKeyFor(g, r, d) : '');
       pin.classList.toggle('on', isTripSaved(pin.dataset.gk, r, d));
       return;
     }
@@ -518,7 +536,15 @@
     const tripLink = e.target.closest('[data-tr]');
     if (tripLink) {
       const t = trips()[+tripLink.dataset.tr];
-      if (t) location.hash = '#/stop/' + encodeURIComponent(t.k);
+      if (!t) return;
+      if (t.rk) location.hash = '#/route/' + encodeURIComponent(t.rk) + '?s=' + encodeURIComponent(t.k);
+      else location.hash = '#/stop/' + encodeURIComponent(t.k);
+      return;
+    }
+
+    const routeLink = e.target.closest('[data-route]');
+    if (routeLink && routeLink.dataset.route) {
+      location.hash = '#/route/' + encodeURIComponent(routeLink.dataset.route);
       return;
     }
 
