@@ -7,6 +7,7 @@
     ctbEta: (id, route) => `https://rt.data.gov.hk/v2/transport/citybus/eta/CTB/${encodeURIComponent(id)}/${encodeURIComponent(route)}`,
   };
   const CO = { K: '九巴', C: '城巴' };
+  const COC = { K: 'kmb', C: 'ctb' };
   const SAVED_KEY = 'buseta.saved.v2';
   const OLD_KEY = 'buseta.saved.v1';
   const REFRESH_MS = 30000;
@@ -161,7 +162,7 @@
         const dup = kept.some(k => Math.abs(new Date(k.eta).getTime() - t) <= DUP_MS && k.src !== e.src);
         if (!dup) kept.push(e);
       }
-      r.etas = kept.slice(0, 3);
+      r.etas = kept.slice(0, 5);   // keep spares; chips() shows the first 3 distinct minutes
       r.next = r.etas.length ? new Date(r.etas[0].eta).getTime() : Infinity;
     }
     rows.sort((a, b) => a.next - b.next || a.route.localeCompare(b.route, 'en', { numeric: true }) || a.dir.localeCompare(b.dir));
@@ -169,14 +170,20 @@
   }
 
   function chips(row) {
-    if (!row.etas.length) return `<span class="eta none">${row.rmk ? esc(row.rmk) : '—'}</span>`;
-    return row.etas.map((e, i) => {
+    if (!row.etas.length) return `<span class="eta none" title="${esc(row.rmk || '暫無班次')}">—</span>`;
+    const out = [], seen = new Set();
+    for (const e of row.etas) {
       const m = Math.round((new Date(e.eta).getTime() - Date.now()) / 60000);
-      const soon = i === 0 && m <= 3;
+      const bucket = m <= 0 ? 0 : m;
+      if (seen.has(bucket)) continue;        // never print the same minute twice
+      seen.add(bucket);
+      const soon = out.length === 0 && m <= 3;
       const label = m <= 0 ? '即將' : m + '<small>分</small>';
       const hhmm = new Date(e.eta).toLocaleTimeString('zh-HK', { hour: '2-digit', minute: '2-digit', hour12: false });
-      return `<span class="eta${soon ? ' soon' : ''}" title="${hhmm}">${label}</span>`;
-    }).join('');
+      out.push(`<span class="eta${soon ? ' soon' : ''}" title="${hhmm}">${label}</span>`);
+      if (out.length === 3) break;
+    }
+    return out.join('');
   }
 
   function dist(a, b) {
@@ -223,7 +230,7 @@
       <ul class="rows">${myTrips.map((t, n) => {
         const g = GROUP_BY_KEY.get(t.k);
         return `<li class="row triplink" data-tr="${n}" data-rk="${esc(t.rk || '')}">
-          <span class="badge">${esc(t.r)}</span>
+          <span class="badge ${COC[g.co]}">${esc(t.r)}</span>
           <span class="dest">往 ${esc(t.dest || g.name)}<div class="sub">${esc(g.name)}</div></span>
           <span class="etas">…</span>
           <button class="pin on" data-untrip="${n}" aria-label="移除">★</button>
@@ -305,7 +312,7 @@
         const rows = await groupRows(g);
         if (my !== seq) return;
         ul.innerHTML = rows.slice(0, 5).map(r => `<li class="row rowlink" data-route="${esc(routeKeyFor(g, r.route, r.dir))}">
-            <span class="badge">${esc(r.route)}</span>
+            <span class="badge ${COC[r.co]}">${esc(r.route)}</span>
             <span class="dest">${esc(r.dest || '')}</span>
             <span class="etas">${chips(r)}</span>
             <span class="chev">›</span>
@@ -363,8 +370,8 @@
       ul.innerHTML = rows.map(r => {
         const on = isTripSaved(g.key, r.route, r.dir);
         return `<li class="row rowlink" data-route="${esc(routeKeyFor(g, r.route, r.dir))}">
-          <span class="badge">${esc(r.route)}</span>
-          <span class="dest">${esc(r.dest || '')}<div class="sub">${esc(CO[r.co])}</div></span>
+          <span class="badge ${COC[r.co]}">${esc(r.route)}</span>
+          <span class="dest">${esc(r.dest || '')}<div class="sub">${esc(CO[r.co])}${r.rmk ? ' · ' + esc(r.rmk) : ''}</div></span>
           <span class="etas">${chips(r)}</span>
           <button class="pin ${on ? 'on' : ''}" data-trip="${esc(r.route + '|' + r.dir)}" data-gk="${esc(g.key)}" data-dest="${esc(r.dest || '')}" aria-label="收藏班次">★</button>
         </li>`;
@@ -414,14 +421,14 @@
     box.innerHTML =
       (routes.length ? `<div class="sec-title">路線</div><div class="group">${routes.map(r => `
         <button class="hit" data-route="${esc(r.k)}">
-          <span class="co">${CO[r.co]}</span>
+          <span class="co ${COC[r.co]}">${CO[r.co]}</span>
           <span class="t"><div class="n"><b>${esc(r.r)}</b>　${esc(r.o || '')} → ${esc(r.d || '')}</div>
           <div class="s">${r.p.length} 個站</div></span>
         </button>`).join('')}</div>` : '')
       + (groups.length ? `<div class="sec-title">車站</div><div class="group">${groups.map(g => {
         const d = groupDist(g);
         return `<button class="hit" data-g="${esc(g.key)}">
-            <span class="co">${CO[g.co]}</span>
+            <span class="co ${COC[g.co]}">${CO[g.co]}</span>
             <span class="t"><div class="n">${esc(g.name)}</div><div class="s">${esc(routeSummary(g))}</div></span>
             ${d != null ? `<span class="d">${fmtDist(d)}</span>` : ''}
           </button>`;
@@ -440,18 +447,21 @@
     const box = document.getElementById('results');
     if (!navigator.geolocation) { box.innerHTML = '<div class="empty">此瀏覽器不支援定位，可以直接搜尋站名。</div>'; return; }
     box.innerHTML = '<div class="empty">定位中…</div>';
+    const fallback = setTimeout(() => { if (!geo) box.innerHTML = '<div class="empty"><b>攞唔到位置</b>可以喺上面搜尋站名，或者喺手機設定開啟定位。</div>'; }, 9000);
     navigator.geolocation.getCurrentPosition(p => {
+      clearTimeout(fallback);
       geo = { lat: p.coords.latitude, lon: p.coords.longitude };
       const scored = GROUPS.map(g => [groupDist(g), g]).filter(([d]) => d != null);
       scored.sort((a, b) => a[0] - b[0]);
       box.innerHTML = `<div class="sec-title">最近嘅站</div><div class="group">${scored.slice(0, 12).map(([d, g]) => `
         <button class="hit" data-g="${esc(g.key)}">
-          <span class="co">${CO[g.co]}</span>
+          <span class="co ${COC[g.co]}">${CO[g.co]}</span>
           <span class="t"><div class="n">${esc(g.name)}</div><div class="s">${esc(routeSummary(g))}</div></span>
           <span class="d">${fmtDist(d)}</span>
         </button>`).join('')}</div>`;
       wireHits(box);
     }, () => {
+      clearTimeout(fallback);
       box.innerHTML = '<div class="empty"><b>攞唔到位置</b>可以喺上面直接搜尋站名，或者喺瀏覽器設定開啟定位。</div>';
     }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
   }
