@@ -1,5 +1,5 @@
-const SHELL = 'buseta-shell-v5';
-const RUNTIME = 'buseta-runtime-v5';
+const SHELL = 'buseta-shell-v6';
+const RUNTIME = 'buseta-runtime-v6';
 const SHELL_FILES = ['./', './index.html', './app.css', './app.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './data/index.json'];
 
@@ -45,7 +45,7 @@ self.addEventListener('fetch', e => {
     // network-first so a redeploy is picked up immediately; cache is the offline fallback
     e.respondWith((async () => {
       try {
-        const res = await fetch(req);
+        const res = await fetch(req, { cache: 'no-store' });   // ignore HTTP cache: a redeploy must land immediately
         if (res && res.ok) {
           const c = await caches.open(SHELL);
           c.put(req, res.clone());

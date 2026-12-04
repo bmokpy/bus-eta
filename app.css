@@ -88,6 +88,8 @@ body{
 .arrow{flex:0 0 auto; width:22px; text-align:center; color:var(--ink2); font-size:15px}
 .setrow{display:flex; align-items:center; gap:12px; padding:14px}
 .setlabel{font-size:14.5px; font-weight:600}
+.setfoot{border-top:1px solid var(--line); padding:10px 14px}
+.setfoot .pill{padding:6px 12px; font-size:13px}
 .switch{
   flex:0 0 auto; width:46px; height:28px; border-radius:14px; border:0; padding:0;
   background:var(--line); position:relative; cursor:pointer; transition:background .18s;

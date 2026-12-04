@@ -12,6 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 30000;
+  const BUILD = 'v7';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -260,6 +261,10 @@
             <div class="meta">同一路線嘅唔同方向／站合併成一組</div>
           </div>
           <button class="switch${prefs.groupDirs ? ' on' : ''}" id="sw-group" role="switch" aria-checked="${prefs.groupDirs}"><i></i></button>
+        </div>
+        <div class="setrow setfoot">
+          <div class="grow meta">版本 ${BUILD}</div>
+          <button class="pill" id="reload-app">重新載入</button>
         </div>
       </div>
       <div class="updated" id="stamp"></div>`;
@@ -591,6 +596,19 @@
       return;
     }
 
+    if (e.target.closest('#reload-app')) {
+      (async () => {
+        try {
+          const rs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(rs.map(r => r.unregister()));
+          const ks = await caches.keys();
+          await Promise.all(ks.map(k => caches.delete(k)));
+        } catch { /* ignore */ }
+        location.href = location.pathname + '?fresh=' + Date.now();
+      })();
+      return;
+    }
+
     if (e.target.closest('#sw-group')) {
       prefs.groupDirs = !prefs.groupDirs;
       writePrefs();
@@ -670,7 +688,10 @@
     online(navigator.onLine);
     addEventListener('hashchange', route);
 
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+        .then(r => r.update()).catch(() => {});
+    }
 
     const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
     let deferred = null;
