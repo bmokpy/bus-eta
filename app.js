@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v32';
+  const BUILD = 'v33';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -575,6 +575,16 @@
   const PHOTON = 'https://photon.komoot.io/api/';
   const OSRM_FOOT = 'https://routing.openstreetmap.de/routed-foot/route/v1/foot/';
   let dest = null;
+  // debug: pretend to be somewhere else, e.g. typing "[荔景] 掃管笏" in the address box
+  let simOrigin = null;
+  const readSimOrigin = () => {
+    try { simOrigin = JSON.parse(localStorage.getItem('buseta.origin.v1') || 'null'); } catch { simOrigin = null; }
+    if (simOrigin && !(isFinite(simOrigin.lat) && isFinite(simOrigin.lon))) simOrigin = null;
+  };
+  const writeSimOrigin = () => {
+    if (simOrigin) localStorage.setItem('buseta.origin.v1', JSON.stringify(simOrigin));
+    else localStorage.removeItem('buseta.origin.v1');
+  };
 
   function readDest() {
     try { dest = JSON.parse(localStorage.getItem('buseta.dest.v1') || 'null'); } catch { dest = null; }
@@ -672,19 +682,20 @@
   }
 
   /** One-bus journeys: walk → board → ride → walk to destination. */
-  async function planJourneys(destPt) {
-    if (!geo) return { direct: [], transfer: [] };
+  async function planJourneys(destPt, originPt) {
+    const origin = originPt || geo;
+    if (!origin) return { direct: [], transfer: [] };
     /** Transfer matching keys on 公司+站名 (not the raw stop id, not the 150 m cluster):
      *  an interchange like 屯門公路轉車站 is one name spread over several platforms/ids,
      *  so 61M and 252 only line up if we ignore both the id and the distance. */
     const gkey = i => (STOP_GROUP[i] ? `${STOP_GROUP[i].co}|${STOP_GROUP[i].name}` : '#' + i);
 
-    const nearMe = GROUPS.filter(g => g.lat).map(g => [groupDist(g), g])
+    const nearMe = GROUPS.filter(g => g.lat).map(g => [dist(origin, { lat: g.lat, lon: g.lon }), g])
       .sort((a, b) => a[0] - b[0]).slice(0, 8);
     const nearDest = GROUPS.filter(g => g.lat).map(g => [dist(destPt, { lat: g.lat, lon: g.lon }), g])
       .sort((a, b) => a[0] - b[0]).slice(0, 8);
 
-    const bw = await mapLimit(nearMe, 2, ([, g]) => walkRoute(geo, { lat: g.lat, lon: g.lon }));
+    const bw = await mapLimit(nearMe, 2, ([, g]) => walkRoute(origin, { lat: g.lat, lon: g.lon }));
     const aw = await mapLimit(nearDest, 2, ([, g]) => walkRoute({ lat: g.lat, lon: g.lon }, destPt));
 
     const board = new Map(), alight = new Map();
@@ -801,14 +812,15 @@
     } catch { return null; }   // network trouble: don't hide anything
   }
 
-  async function renderJourneys(slot, destPt) {
+  async function renderJourneys(slot, destPt, originPt, originLabel) {
+    const origin = originPt || geo;
     if (!slot) return;
-    if (!geo) { slot.innerHTML = '<div class="empty">開定位先計到由你位置出發嘅路線。</div>'; return; }
+    if (!origin) { slot.innerHTML = '<div class="empty">開定位先計到由你位置出發嘅路線。</div>'; return; }
     slot.innerHTML = '<div class="empty">計緊由你位置點去…</div>';
     let plan = { direct: [], transfer: [] };
     try {
       plan = await Promise.race([
-        planJourneys(destPt),
+        planJourneys(destPt, origin),
         new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 20000)),
       ]);
     } catch { plan = { direct: [], transfer: [] }; }
@@ -862,7 +874,8 @@
 
     let html = '';
     const onDirect = on.filter(x => x.kind === 'direct'), onTr = on.filter(x => x.kind === 'transfer');
-    if (onDirect.length) html += `<div class="sec-title">由你位置去（一程車）</div><div class="group">${onDirect.map(x => rowDirect(x.j)).join('')}</div>`;
+    const fromLabel = originLabel ? `由${esc(originLabel)}（模擬）去` : '由你位置去';
+    if (onDirect.length) html += `<div class="sec-title">${fromLabel}（一程車）</div><div class="group">${onDirect.map(x => rowDirect(x.j)).join('')}</div>`;
     if (onTr.length) html += `<div class="sec-title">要轉一次車</div><div class="group">${onTr.map(x => rowTransfer(x.j)).join('')}</div>`;
     if (!on.length) html += '<div class="empty">而家冇一條全程都開緊嘅方案，下面係時段限定嘅選擇。</div>';
     if (off.length) {
@@ -906,6 +919,15 @@
         </div>
       </div>`;
     document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/saved'));
+
+    const simBar = () => simOrigin ? `<div class="card"><div class="setrow"><div class="grow">
+          <div class="setlabel">模擬位置（測試模式）</div>
+          <div class="meta">${esc(simOrigin.name)} · ${simOrigin.lat.toFixed(4)}, ${simOrigin.lon.toFixed(4)} · 唔會用你實際位置</div>
+        </div><button class="pill" id="clearsim">清除</button></div></div>` : '';
+    const wireSim = () => {
+      const b = document.getElementById('clearsim');
+      if (b) b.onclick = () => { simOrigin = null; writeSimOrigin(); renderDest(); };
+    };
   }
 
   /** Best stop to get off this route for the saved destination (real walking route). */
@@ -942,15 +964,24 @@
     $view.innerHTML = `
       <div class="backline"><button id="back">‹ 返回</button><span class="t">去邊度</span></div>
       <div class="searchbox">
-        <input id="dq" type="search" placeholder="輸入地址／地點（例：三陂坊 荃灣）" autocomplete="off" enterkeyhint="search">
+        <input id="dq" type="search" placeholder="地址（例：三陂坊 荃灣）｜測試：[荔景] 掃管笏" autocomplete="off" enterkeyhint="search">
       </div>
       <div id="dout"></div>`;
     const q = document.getElementById('dq');
     const out = document.getElementById('dout');
     document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/saved'));
 
+    const simBar = () => simOrigin ? `<div class="card"><div class="setrow"><div class="grow">
+          <div class="setlabel">模擬位置（測試模式）</div>
+          <div class="meta">${esc(simOrigin.name)} · ${simOrigin.lat.toFixed(4)}, ${simOrigin.lon.toFixed(4)} · 唔會用你實際位置</div>
+        </div><button class="pill" id="clearsim">清除</button></div></div>` : '';
+    const wireSim = () => {
+      const b = document.getElementById('clearsim');
+      if (b) b.onclick = () => { simOrigin = null; writeSimOrigin(); renderDest(); };
+    };
+
     const paintWalk = async chosen => {
-      out.innerHTML = `<div class="sec-title">${esc(chosen.name)}</div>
+      out.innerHTML = simBar() + `<div class="sec-title">${esc(chosen.name)}</div>
         <div class="card"><div class="setrow"><div class="grow">
           <div class="setlabel">${esc(chosen.name)}</div>
           <div class="meta">${esc(chosen.detail || '')} · ${chosen.lat.toFixed(5)}, ${chosen.lon.toFixed(5)}</div>
@@ -958,9 +989,10 @@
         <div id="jslot"></div>
         <div class="empty" id="dloading">計算最近嘅站…</div>`;
       document.getElementById('cleardest').onclick = () => { dest = null; writeDest(); renderDest(); };
+      wireSim();
 
       // nearest to the DESTINATION, not to me
-      renderJourneys(document.getElementById('jslot'), chosen);
+      renderJourneys(document.getElementById('jslot'), chosen, simOrigin, simOrigin ? simOrigin.name : '');
 
       const cands = GROUPS.map(g => {
         let d = Infinity;
@@ -992,22 +1024,37 @@
       out.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { location.hash = '#/stop/' + encodeURIComponent(b.dataset.g); });
     };
 
-    const idleSearch = () => { if (dest) paintWalk(dest); else out.innerHTML = '<div class="empty">打地址，或者揀下面嘅搜尋結果。</div>'; };
+    const idleSearch = () => {
+      if (dest) paintWalk(dest);
+      else { out.innerHTML = simBar() + '<div class="empty">打地址，或者用 <b>[地點] 目的地</b> 模擬你喺第二度出發（測試用）。</div>'; wireSim(); }
+    };
 
     let timer2 = null;
     q.oninput = () => {
       clearTimeout(timer2);
-      const term = q.value.trim();
-      if (!term) { idleSearch(); return; }
+      const term0 = q.value.trim();
+      if (!term0) { idleSearch(); return; }
+      const mm = term0.match(/^\[([^\]]+)\]\s*(.*)$/);
+      const m = mm;
+      const originTerm = mm ? mm[1].trim() : '';
+      const term = mm ? mm[2].trim() : term0;
       timer2 = setTimeout(async () => {
         out.innerHTML = '<div class="empty">搵地址…</div>';
         try {
+          if (m) {                                   // "[荔景] 掃管笏" → simulate being at 荔景
+            const [oh] = await geocode(originTerm);
+            if (!oh) { out.innerHTML = simBar() + '<div class="empty">搵唔到模擬位置，試下加地區名。</div>'; wireSim(); return; }
+            simOrigin = { name: oh.name, lat: oh.lat, lon: oh.lon };
+            writeSimOrigin();
+            if (!term) { out.innerHTML = simBar() + '<div class="empty">已設模擬位置，再打目的地。</div>'; wireSim(); return; }
+          }
           const hits = await geocode(term);
           if (!hits.length) { out.innerHTML = '<div class="empty">搵唔到呢個地址，試下加地區名（例：三陂坊 荃灣）。</div>'; return; }
-          out.innerHTML = `<div class="sec-title">地址</div><div class="group">${hits.map((h, i) => `
+          out.innerHTML = simBar() + `<div class="sec-title">地址</div><div class="group">${hits.map((h, i) => `
             <button class="hit" data-d="${i}">
               <span class="t"><div class="n">${esc(h.name)}</div><div class="s">${esc(h.detail || '')}</div></span>
             </button>`).join('')}</div>`;
+          wireSim();
           out.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
             dest = hits[+b.dataset.d]; dest.name = dest.name || dest.detail; writeDest(); paintWalk(dest);
           });
@@ -1558,6 +1605,7 @@
       buildGroups();
       readPrefs();
       readDest();
+      readSimOrigin();
       readSaved();
       route();
       if (prefs.weather && !geo && navigator.geolocation) {
