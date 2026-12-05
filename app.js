@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v43';
+  const BUILD = 'v44';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -924,11 +924,14 @@
         <div class="n">落車 ${esc(to)}</div>
         <div class="s">車程約 ${rideM} 分${walkAfter ? ` · 再行 ${walkLabel(walkAfter)}` : ''}</div>
       </div></div>`;
-    const transferRow = (r, boardName, walk, waitTxt, sameStop) => {
+    const transferRow = (r, boardName, offName, walk, waitTxt, sameStop) => {
       const sub = [sameStop ? '原站上車，唔使行' : `行 ${walkLabel(walk)}`, waitTxt].filter(Boolean).join(' · ');
+      // only name the boarding stop when it is actually a different stop
+      const title = sameStop ? '轉車'
+        : (boardName === offName ? '轉車 · 附近月台' : `轉車 · 上車 ${esc(boardName)}`);
       return `
       <div class="jleg">${badge(r)}<div class="jt">
-        <div class="n">${sameStop ? '轉車' : `轉車 · 上車 ${esc(boardName)}`}</div>
+        <div class="n">${title}</div>
         <div class="s">${sub}</div>
       </div></div>`;
     };
@@ -942,7 +945,7 @@
         ? boardRow(j.r, j.bo.g.name, j.bo.w, waitA, bad) + alightRow(STOPS[j.r.p[j.a]][2], x.rideA, j.al.w)
         : boardRow(j.a.r, j.a.bo.g.name, j.a.bo.w, waitA, bad)
           + alightRow(STOPS[j.aStop][2], x.rideA, null)
-          + transferRow(j.b.r, STOPS[j.bStop][2], j.tWalk, waitB,
+          + transferRow(j.b.r, STOPS[j.bStop][2], STOPS[j.aStop][2], j.tWalk, waitB,
                         j.aStop === j.bStop || (j.tWalk && j.tWalk.m < 40))
           + alightRow(STOPS[j.b.r.p[j.b.ai]][2], x.rideB, j.b.al.w);
       const rk = x.kind === 'direct' ? j.r.k : j.b.r.k;
