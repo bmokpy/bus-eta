@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v19';
+  const BUILD = 'v20';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -607,7 +607,11 @@
     hits.sort((a, b) => {
       const aAsc = a.pos.every((v, i) => i === 0 || v > a.pos[i - 1]) ? 0 : 1;
       const bAsc = b.pos.every((v, i) => i === 0 || v > b.pos[i - 1]) ? 0 : 1;
-      return aAsc - bAsc || a.r.r.localeCompare(b.r.r, 'en', { numeric: true }) || a.r.co.localeCompare(b.r.co);
+      const da = stopDistM(a.r.p[a.pos[0]]), db = stopDistM(b.r.p[b.pos[0]]);
+      return aAsc - bAsc
+        || (da == null ? Infinity : da) - (db == null ? Infinity : db)
+        || a.r.r.localeCompare(b.r.r, 'en', { numeric: true })
+        || a.r.co.localeCompare(b.r.co);
     });
     return hits;
   }
@@ -666,7 +670,9 @@
       else if ((r.o || '').toLowerCase().includes(t)) score = 3;
       if (score >= 0) scored.push([score, r]);
     }
+    const nd = r => { const n = nearestOnRoute(r); return n ? n.d : Infinity; };
     scored.sort((a, b) => a[0] - b[0]
+      || nd(a[1]) - nd(b[1])
       || a[1].r.localeCompare(b[1].r, 'en', { numeric: true })
       || a[1].co.localeCompare(b[1].co));
     const seenDir = new Set();
@@ -681,6 +687,7 @@
     const pick = co => uniq.filter(x => x[1].co === co).slice(0, 20);   // up to 20 per operator
     const routes = [...pick('K'), ...pick('C')]
       .sort((a, b) => a[0] - b[0]
+        || nd(a[1]) - nd(b[1])
         || a[1].r.localeCompare(b[1].r, 'en', { numeric: true })
         || a[1].co.localeCompare(b[1].co))
       .slice(0, 40)
