@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v66';
+  const BUILD = 'v67';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1484,8 +1484,8 @@
         return `<div class="hit statichit${here && g.key === here ? ' here' : ''}">
           <span class="co num">${n + 1}</span>
           <button class="t linkish" data-g="${esc(g.key)}"><div class="n">${esc(g.name)}${n === nearIdx ? ' <span class="nearest">最近</span>' : ''}${(() => { const dm = stopDistM(i); return dm != null ? ` <span class="dist">${fmtDist(dm)}</span>` : ''; })()}</div></button>
-          <span class="dur"><span data-dur="${n}">…</span><span class="from" data-from="${n}"></span></span>
           <span class="fare" data-fare-i="${n}"></span>
+          <span class="dur"><span data-dur="${n}">…</span><span class="from" data-from="${n}"></span></span>
           <button class="pin ${on ? 'on' : ''}" data-trip="${esc(r.r + '|' + r.b)}" data-gk="${esc(g.key)}" data-dest="${esc(r.d || '')}" aria-label="收藏班次">★</button>
         </div>`;
       }).join('')}</div>`;
