@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v49';
+  const BUILD = 'v50';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1548,6 +1548,18 @@
   const setPid = id => { const el = document.getElementById('pid'); if (el) el.textContent = id; };
   const showVer = () => { const el = document.getElementById('ver'); if (el) el.textContent = BUILD; };
 
+  /** If the cached shell is older than app.js (e.g. "v??" or an old page), drop caches once and reload. */
+  async function healStaleShell() {
+    const shell = document.querySelector('meta[name="app-build"]')?.content;
+    if (!shell || shell === BUILD || sessionStorage.getItem('buseta.healed') === BUILD) return;
+    sessionStorage.setItem('buseta.healed', BUILD);
+    try {
+      for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
+      for (const k of await caches.keys()) await caches.delete(k);
+    } catch { /* ignore */ }
+    location.reload();
+  }
+
   function route() {
     seq++;
     const h = location.hash || '#/saved';
@@ -1713,6 +1725,7 @@
       readDest();
       readSimOrigin();
       showVer();
+      healStaleShell();
   window.addEventListener('unhandledrejection', e => { window.__err = String((e.reason && e.reason.stack) || e.reason); });
       readSaved();
       route();

@@ -119,6 +119,13 @@ header 右上齒輪 → `#/settings`，設定存 `buseta.prefs.v1`：
 
 公共伺服器（Photon、OSRM）係 fair-use，逐次查詢冇問題，唔好做批量。
 
+## 版本號同步（改版時要記住）
+
+`app.js` 嘅 `const BUILD` 同 `index.html` 嘅 `<meta name="app-build">` 要一齊改。
+
+- 頂部 `v##` 由 JS 寫入；未載入到就唔顯示（唔會再出 `v??`）
+- 如果快取嘅 shell 同 app.js 版本唔同，會自動清 cache 同 reload 一次（`buseta.healed` 防無限循環）
+
 ## 頁面編號
 
 頂部右邊有個細細嘅編號牌，話俾你知而家邊一頁（方便同 Hermes 講「P5 有問題」）：
