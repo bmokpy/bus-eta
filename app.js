@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v28';
+  const BUILD = 'v30';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -673,7 +673,12 @@
 
   /** One-bus journeys: walk → board → ride → walk to destination. */
   async function planJourneys(destPt) {
-    if (!geo) return [];
+    if (!geo) return { direct: [], transfer: [] };
+    /** Transfer matching keys on 公司+站名 (not the raw stop id, not the 150 m cluster):
+     *  an interchange like 屯門公路轉車站 is one name spread over several platforms/ids,
+     *  so 61M and 252 only line up if we ignore both the id and the distance. */
+    const gkey = i => (STOP_GROUP[i] ? `${STOP_GROUP[i].co}|${STOP_GROUP[i].name}` : '#' + i);
+
     const nearMe = GROUPS.filter(g => g.lat).map(g => [groupDist(g), g])
       .sort((a, b) => a[0] - b[0]).slice(0, 8);
     const nearDest = GROUPS.filter(g => g.lat).map(g => [dist(destPt, { lat: g.lat, lon: g.lon }), g])
@@ -683,21 +688,22 @@
     const aw = await mapLimit(nearDest, 2, ([, g]) => walkRoute({ lat: g.lat, lon: g.lon }, destPt));
 
     const board = new Map(), alight = new Map();
-    nearMe.forEach(([, g], n) => { const w = bw[n]; if (w && w.m <= 1600) for (const i of g.members) board.set(i, { g, w }); });
-    nearDest.forEach(([, g], n) => { const w = aw[n]; if (w && w.m <= 2000) for (const i of g.members) alight.set(i, { g, w }); });
-    if (!board.size || !alight.size) return [];
+    nearMe.forEach(([, g], n) => { const w = bw[n]; if (w && w.m <= 1600) board.set(`${g.co}|${g.name}`, { g, w }); });
+    nearDest.forEach(([, g], n) => { const w = aw[n]; if (w && w.m <= 2000) alight.set(`${g.co}|${g.name}`, { g, w }); });
+    if (!board.size || !alight.size) return { direct: [], transfer: [] };
 
     const night = new Date().getHours() < 5 || new Date().getHours() >= 23;
     const usable = ROUTES.filter(r => night || !/^N\d/i.test(r.r));   // 通宵線唔好日頭建議
+
     const out = [];
     for (const r of usable) {
       let b = -1;
-      for (let n = 0; n < r.p.length; n++) if (board.has(r.p[n])) { b = n; break; }
+      for (let n = 0; n < r.p.length; n++) if (board.has(gkey(r.p[n]))) { b = n; break; }
       if (b < 0) continue;
       let a = -1;
-      for (let n = r.p.length - 1; n > b; n--) if (alight.has(r.p[n])) { a = n; break; }
+      for (let n = r.p.length - 1; n > b; n--) if (alight.has(gkey(r.p[n]))) { a = n; break; }
       if (a < 0) continue;
-      const bo = board.get(r.p[b]), al = alight.get(r.p[a]);
+      const bo = board.get(gkey(r.p[b])), al = alight.get(gkey(r.p[a]));
       out.push({ r, b, a, bo, al, walk: bo.w.m + al.w.m, ride: a - b });
     }
     out.sort((x, y) => x.walk - y.walk || x.ride - y.ride);
@@ -713,40 +719,43 @@
     const fwd = new Map(), back = new Map();
     for (const r of usable) {
       let bi = -1;
-      for (let n = 0; n < r.p.length; n++) if (board.has(r.p[n])) { bi = n; break; }
+      for (let n = 0; n < r.p.length; n++) if (board.has(gkey(r.p[n]))) { bi = n; break; }
       let ai = -1;
-      for (let n = r.p.length - 1; n >= 0; n--) if (alight.has(r.p[n])) { ai = n; break; }
+      for (let n = r.p.length - 1; n >= 0; n--) if (alight.has(gkey(r.p[n]))) { ai = n; break; }
       const direct = bi >= 0 && ai > bi;          // already in the direct list, no transfer needed
       if (bi >= 0) {
-        const bo = board.get(r.p[bi]);
+        const bo = board.get(gkey(r.p[bi]));
         for (let n = bi; n < r.p.length; n++) {
-          const i = r.p[n];
-          if (!fwd.has(i)) fwd.set(i, []);
-          const arr = fwd.get(i);
+          const k = gkey(r.p[n]);
+          if (board.has(k)) continue;             // don't "transfer" where you got on
+          if (!fwd.has(k)) fwd.set(k, []);
+          const arr = fwd.get(k);
           if (arr.length < 4) arr.push({ r, n, bo, direct, bi });
         }
       }
       if (ai >= 0) {
-        const al = alight.get(r.p[ai]);
-        for (let n = 0; n <= ai; n++) {
-          const i = r.p[n];
-          if (!back.has(i)) back.set(i, []);
-          const arr = back.get(i);
+        const al = alight.get(gkey(r.p[ai]));
+        for (let n = ai; n >= 0; n--) {
+          const k = gkey(r.p[n]);
+          if (alight.has(k)) continue;            // don't "transfer" where you get off
+          if (!back.has(k)) back.set(k, []);
+          const arr = back.get(k);
           if (arr.length < 4) arr.push({ r, n, al, ai, direct });
         }
       }
     }
     const two = [];
-    for (const [i, fw] of fwd) {
-      const bk = back.get(i);
+    for (const [k, fw] of fwd) {
+      const bk = back.get(k);
       if (!bk) continue;
       for (const f of fw) for (const b of bk) {
         if (f.direct || b.direct) continue;               // one bus already does it
         if (f.r.k === b.r.k || f.r.r === b.r.r) continue; // same bus, no point
-        if (board.has(i) || alight.has(i)) continue;      // transfer at the ends = no progress
         const rideA = f.n - f.bi, rideB = b.ai - b.n;
+        if (rideA <= 0 || rideB <= 0) continue;
+        const tg = STOP_GROUP[f.r.p[f.n]];
         two.push({
-          a: f, b, t: i, rideA, rideB,
+          a: f, b, t: k, tName: tg ? tg.name : '', tGroup: tg, rideA, rideB,
           walk: f.bo.w.m + b.al.w.m,
           // rank by walking + roughly how much riding it costs, so silly detours sink
           score: f.bo.w.m + b.al.w.m + 400 + 250 * (rideA + rideB),
@@ -759,7 +768,7 @@
       const k = `${j.a.r.r}|${j.b.r.r}`;
       if (seenT.has(k)) continue;
       seenT.add(k); transfer.push(j);
-      if (transfer.length === 4) break;
+      if (transfer.length === 8) break;
     }
     return { direct: uniq, transfer };
   }
@@ -806,7 +815,7 @@
         const a = await liveNow(j.a.bo.g, j.a.r.r);
         if (a === false) live = false;
         else {
-          const b = await liveNow(STOP_GROUP[j.t], j.b.r.r);
+          const b = await liveNow(j.tGroup, j.b.r.r);
           live = (a === null || b === null) ? null : b;
         }
       }
@@ -828,8 +837,8 @@
     const rowTransfer = (j, bad) => `
         <button class="hit journey${bad ? ' off' : ''}" data-rk="${esc(j.b.r.k)}" data-st="${j.b.r.p[j.b.ai]}">
           <span class="t">
-            <div class="n"><span class="badge ${COC[j.a.r.co]}">${esc(j.a.r.r)}</span> → ${esc(STOPS[j.t][2])} → <span class="badge ${COC[j.b.r.co]}">${esc(j.b.r.r)}</span>${bad ? ' <span class="offtag">而家冇班次</span>' : ''}</div>
-            <div class="s">上車 ${esc(j.a.bo.g.name)} 行 ${walkLabel(j.a.bo.w)} · 坐 ${j.rideA} 個站轉 ${esc(STOPS[j.t][2])} · 再坐 ${j.rideB} 個站 · 落車 ${esc(j.b.al.g.name)} 行 ${walkLabel(j.b.al.w)}</div>
+            <div class="n"><span class="badge ${COC[j.a.r.co]}">${esc(j.a.r.r)}</span> → ${esc(j.tName)} → <span class="badge ${COC[j.b.r.co]}">${esc(j.b.r.r)}</span>${bad ? ' <span class="offtag">而家冇班次</span>' : ''}</div>
+            <div class="s">上車 ${esc(j.a.bo.g.name)} 行 ${walkLabel(j.a.bo.w)} · 坐 ${j.rideA} 個站轉 ${esc(j.tName)} · 再坐 ${j.rideB} 個站 · 落車 ${esc(j.b.al.g.name)} 行 ${walkLabel(j.b.al.w)}</div>
           </span>
         </button>`;
 
@@ -837,7 +846,7 @@
     const onDirect = on.filter(x => x.kind === 'direct'), onTr = on.filter(x => x.kind === 'transfer');
     if (onDirect.length) html += `<div class="sec-title">由你位置去（一程車）</div><div class="group">${onDirect.map(x => rowDirect(x.j)).join('')}</div>`;
     if (onTr.length) html += `<div class="sec-title">要轉一次車</div><div class="group">${onTr.map(x => rowTransfer(x.j)).join('')}</div>`;
-    if (!on.length) html += '<div class="empty">而家附近冇路線開緊去呢個目的地，下面係時段限定嘅選擇。</div>';
+    if (!on.length) html += '<div class="empty">而家冇一條全程都開緊嘅方案，下面係時段限定嘅選擇。</div>';
     if (off.length) {
       html += `<div class="sec-title">而家冇班次（時段限定，唔好用）</div><div class="group">${off.map(x => x.kind === 'direct' ? rowDirect(x.j, true) : rowTransfer(x.j, true)).join('')}</div>`;
     }
