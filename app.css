@@ -1,11 +1,11 @@
 :root{
   --bg:#f2f4f7; --card:#fff; --ink:#12202b; --ink2:#5d6b78; --line:#e3e8ee;
-  --accent:#0b7a58; --accent-soft:#e6f4ef; --warn:#b4531a;
+  --accent:#0d97ab; --accent-soft:#e1f6fa; --warn:#b4531a;
   --radius:16px; --shadow:0 1px 2px rgba(16,32,44,.06),0 8px 24px rgba(16,32,44,.06);
 }
 @media (prefers-color-scheme: dark){
   :root{ --bg:#101418; --card:#171d23; --ink:#eef3f7; --ink2:#93a1ae; --line:#252e37;
-         --accent:#35c79b; --accent-soft:#12302a; --warn:#e79a63;
+         --accent:#3ad4e6; --accent-soft:#0f2f36; --warn:#e79a63;
          --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px rgba(0,0,0,.3); }
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -26,8 +26,8 @@ body{
 .brand{display:flex; align-items:center; gap:9px; flex:1; min-width:0; text-decoration:none; color:inherit}
 .brand .logo{
   width:34px; height:34px; border-radius:10px; flex:0 0 auto;
-  background:linear-gradient(135deg,#0b7a58,#14a97f); display:grid; place-items:center;
-  box-shadow:0 2px 8px rgba(11,122,88,.28);
+  background:linear-gradient(135deg,#0d97ab,#25c6da); display:grid; place-items:center;
+  box-shadow:0 2px 8px rgba(13,151,171,.28);
 }
 .brand .wordmark{font-size:19px; font-weight:800; letter-spacing:.4px; display:flex; align-items:baseline; gap:6px; white-space:nowrap}
 .brand .wordmark small{font-size:10.5px; font-weight:600; letter-spacing:.3px; color:var(--ink2)}
