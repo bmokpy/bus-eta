@@ -8,6 +8,8 @@
 index.html            版面
 app.css               樣式（淺色／深色自動跟系統）
 app.js                全部邏輯：資料載入、站點合併、ETA、搜尋、路由
+lib/fare.js           車費純函數（解析、對齊、格式化、加總）— 有單元測試
+tests/                node --test 單元測試（車費）＋ fixture
 sw.js                 service worker：app shell 離線、API 網絡優先＋快取保底
 manifest.webmanifest  PWA manifest（standalone、圖示）
 icons/                icon-192 / icon-512 / maskable / apple-touch
@@ -122,7 +124,7 @@ header 右上齒輪 → `#/settings`，設定存 `buseta.prefs.v1`：
 ## 版本號同步
 
 每次改版跑 `python3 scripts/bump_version.py 64`（換數字），佢會一次過更新：
-`app.js` 嘅 BUILD、`index.html` 嘅 `app-build` meta、`app.css?v=` / `app.js?v=` 快取參數、`sw.js` 嘅 cache 名。
+`app.js` 嘅 BUILD、`index.html` 嘅 `app-build` meta、`app.css?v=` / `app.js?v=` / `lib/fare.js?v=` 快取參數、`sw.js` 嘅 cache 名。
 咁 GitHub Pages 嘅 10 分鐘 HTTP 快取同舊 SW 都唔會留住舊檔。
 
 （手改都得，但四處要一致。）
@@ -164,6 +166,9 @@ header 右上齒輪 → `#/settings`，設定存 `buseta.prefs.v1`：
 - **只有九巴有**；城巴冇公開車費介面，暫時唔顯示（唔會顯示 $0 誤導）
 - 只計成人八達通上車票價：優惠、轉乘折扣、長者／小童票價唔計
 - 設定 → **顯示車費** 可以整個關掉（唔會發任何 request）
+- 轉車方案如果有城巴段（冇車費資料），合計會寫成 `$X+`，表示未包全部路段
+- ⚠️ 車費 API 係九巴**官網內部**端點，唔係 data.gov.hk 官方 feed；有一日唔work就會靜靜咁唔顯示（唔會顯示錯價）
+- 單元測試：`node --test tests/fare.test.mjs`（目前 6 個測試）
 
 ## 全程時間排序
 

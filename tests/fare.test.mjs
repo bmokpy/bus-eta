@@ -35,3 +35,12 @@ test('journeyFare sums legs and ignores zeros', () => {
   assert.equal(Fare.journeyFare([10.8, null, 0]), 10.8);
   assert.equal(Fare.journeyFare([null, null]), null);
 });
+
+test('legFare picks the boarding stop and rejects bad positions', () => {
+  const p = Fare.parseRoute(FIX);
+  assert.equal(Fare.legFare(p.fares, 0), 10.8);
+  assert.equal(Fare.legFare(p.fares, 2), 5.8);
+  assert.equal(Fare.legFare(p.fares, 4), null);   // terminus = $0
+  assert.equal(Fare.legFare(p.fares, 99), null);
+  assert.equal(Fare.legFare(null, 0), null);
+});

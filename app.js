@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v69';
+  const BUILD = 'v71';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -532,6 +532,7 @@
     const g = GROUP_BY_KEY.get(key);
     if (!g) { location.hash = '#/search'; return; }
     hlCtx = hl ? { groupKey: key, hl, until: Date.now() + HL_MS } : null;
+    pinCtx = hl ? { groupKey: key, key: hl } : null;
     const d = groupDist(g);
     $view.innerHTML = `
       <div class="backline"><button id="back">‹ 返回</button><span class="t">${esc(CO[g.co])}</span></div>
@@ -556,13 +557,15 @@
     loadGroupRows(g, hl);
   }
 
-  const HL_MS = 20000;            // keep the searched route highlighted this long
+  const HL_MS = 20000;            // how long the searched route stays highlighted
   let hlCtx = null;               // { groupKey, hl, until } — survives the 15 s auto-refresh
+  let pinCtx = null;              // { groupKey, key } — stays pinned to the top until you leave the stop
 
   async function loadGroupRows(g, hl) {
     const my = ++seq, ul = document.getElementById('srows');
     if (!ul) return;
     const active = (hl || (hlCtx && hlCtx.groupKey === g.key && Date.now() < hlCtx.until ? hlCtx.hl : '')) || '';
+    const pinned = pinCtx && pinCtx.groupKey === g.key ? pinCtx.key : '';
     try {
       const rows = await fetchGroup(g);
       // Citybus omits routes that are not running, so a special route like 694S would vanish
@@ -572,15 +575,16 @@
         const key = sr.r + '|' + sr.b;
         if (have.has(key)) continue;
         have.add(key);
-        rows.push({ key, co: g.co, route: sr.r, dir: sr.b, dest: sr.d, etas: [], rmk: '', next: Infinity, static: true });
+        rows.push({ key, co: g.co, route: sr.r, dir: sr.b, dest: labels(sr).d, etas: [], rmk: '今日／而家冇班次', next: Infinity, static: true });
       }
       rows.sort((a, b) => (a.next ?? Infinity) - (b.next ?? Infinity)
         || a.route.localeCompare(b.route, 'en', { numeric: true })
         || String(a.dir).localeCompare(String(b.dir)));
       groupCache.set(g.key, { t: Date.now(), rows });
       if (my !== seq) return;
-      const ordered = active
-        ? rows.slice().sort((a, b) => Number(b.route + '|' + b.dir === active) - Number(a.route + '|' + a.dir === active))
+      const top = active || pinned;
+      const ordered = top
+        ? rows.slice().sort((a, b) => Number(b.route + '|' + b.dir === top) - Number(a.route + '|' + a.dir === top))
         : rows;
       ul.innerHTML = ordered.map(r => {
         const on = isTripSaved(g.key, r.route, r.dir);
@@ -599,7 +603,7 @@
     stamp();
     if (active) {
       const row = ul.querySelector('.row.hl');
-      if (row) setTimeout(() => row.scrollIntoView({ block: 'center' }), 60);
+      if (row && hl) setTimeout(() => row.scrollIntoView({ block: 'center' }), 60);   // only on arrival
       const left = hlCtx && hlCtx.groupKey === g.key ? Math.max(0, hlCtx.until - Date.now()) : HL_MS;
       clearTimeout(loadGroupRows._t);
       loadGroupRows._t = setTimeout(() => {
@@ -1015,7 +1019,7 @@
       const rk = x.kind === 'direct' ? j.r.k : j.b.r.k;
       const st = x.kind === 'direct' ? j.r.p[j.a] : j.b.r.p[j.b.ai];
       const chips = bad ? '' : `<span class="chips"><i>行 ${x.walkTotal}</i><i>等 ${x.waitTotal}</i><i>車 ${x.rideTotal}</i></span>`;
-      const fareA = x.kind === 'direct' ? j.a : j.a.bi;
+      const fareA = x.kind === 'direct' ? j.b : j.a.bi;
       const fareB = x.kind === 'direct' ? '' : j.b.n;
       const routeA = x.kind === 'direct' ? j.r.k : j.a.r.k;
       const routeB = x.kind === 'direct' ? '' : j.b.r.k;
@@ -1045,12 +1049,14 @@
       const ra = ROUTE_BY_KEY.get(card.dataset.routeA);
       const rb = card.dataset.routeB ? ROUTE_BY_KEY.get(card.dataset.routeB) : null;
       const [fa, fb] = await Promise.all([ra ? fareFor(ra) : null, rb ? fareFor(rb) : null]);
-      const f1 = fa ? fa[+card.dataset.fareA] : null;
-      const f2 = fb && card.dataset.fareB !== '' ? fb[+card.dataset.fareB] : null;
+      const f1 = fa ? window.Fare.legFare(fa, +card.dataset.fareA) : null;
+      const f2 = fb && card.dataset.fareB !== '' ? window.Fare.legFare(fb, +card.dataset.fareB) : null;
       const total = window.Fare.journeyFare([f1, f2]);
       const head = card.querySelector('.jhead');
       if (!total || !head || head.querySelector('.farechip')) return;
-      head.insertAdjacentHTML('beforeend', `<span class="chips farechip"><i>${window.Fare.fmtFare(total)}</i></span>`);
+      const partial = (rb && !Number.isFinite(f2)) || (ra && !Number.isFinite(f1));
+      const label = window.Fare.fmtFare(total) + (partial ? '+' : '');
+      head.insertAdjacentHTML('beforeend', `<span class="chips farechip"${partial ? ' title="有路段未計車費（城巴或未有資料）"' : ''}><i>${label}</i></span>`);
     });
   }
 
@@ -1487,6 +1493,7 @@
 
   /* ---------- route page ---------- */
   function renderRoute(key, here) {
+    const my = seq;                       // stale-response guard: only paint the route still on screen
     const r = ROUTE_BY_KEY.get(key);
     if (!r) { location.hash = '#/search'; return; }
     const nearIdx = (() => {
@@ -1518,10 +1525,10 @@
     document.getElementById('back').onclick = () => history.back();
     const mark = $view.querySelector('.hit.here');
     if (mark) mark.scrollIntoView({ block: 'center' });
-    fillDurations(r, here);
+    fillDurations(r, here, my);
     fareFor(r).then(fares => {
-      if (!fares) return;
-      const first = fares.find(f => f > 0);
+      if (!fares || my !== seq) return;
+      const first = fares[0];
       const line = document.getElementById('fareline');
       if (line && first) line.textContent = `全程 ${window.Fare.fmtFare(first)} · 成人八達通，喺呢個方向總站上車`;
       $view.querySelectorAll('[data-fare-i]').forEach(el => {
@@ -1588,11 +1595,12 @@
     return mins;
   }
 
-  async function fillDurations(r, here) {
+  async function fillDurations(r, here, token) {
     const key = r.k;
     const totalEl = document.getElementById('total');
     const hIdx = here ? r.p.findIndex(i => STOP_GROUP[i].key === here) : -1;
     const paint = mins => {
+      if (token != null && token !== seq) return;      // page changed while the ESTAs were loading
       $view.querySelectorAll('[data-dur]').forEach(el => {
         const n = +el.dataset.dur;
         const m = mins[n];
