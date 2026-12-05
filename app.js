@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v41';
+  const BUILD = 'v43';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -924,20 +924,27 @@
         <div class="n">落車 ${esc(to)}</div>
         <div class="s">車程約 ${rideM} 分${walkAfter ? ` · 再行 ${walkLabel(walkAfter)}` : ''}</div>
       </div></div>`;
-    const transferRow = (r, walkM, waitTxt) => `
-      <div class="jtransfer">${badge(r)}<span>${walkM && walkM >= 40 ? `行 ${fmtDist(walkM)} · ` : ''}${waitTxt}</span></div>`;
+    const transferRow = (r, boardName, walk, waitTxt, sameStop) => {
+      const sub = [sameStop ? '原站上車，唔使行' : `行 ${walkLabel(walk)}`, waitTxt].filter(Boolean).join(' · ');
+      return `
+      <div class="jleg">${badge(r)}<div class="jt">
+        <div class="n">${sameStop ? '轉車' : `轉車 · 上車 ${esc(boardName)}`}</div>
+        <div class="s">${sub}</div>
+      </div></div>`;
+    };
 
     const row = (x, bad) => {
       const j = x.j;
       const waitA = x.waitA == null ? '班次未知' : `等 ${x.waitA} 分鐘`;
-      const waitB = x.waitB == null ? '轉車後班次未確認'
-        : x.waitBEst ? `到站後約等 ${x.waitB} 分鐘（按班距估）` : `到站後等 ${x.waitB} 分鐘`;
+      const waitB = bad ? '' : (x.waitB == null ? '轉車後班次未確認'
+        : x.waitBEst ? `到站後約等 ${x.waitB} 分鐘（按班距估）` : `到站後等 ${x.waitB} 分鐘`);
       const legs = x.kind === 'direct'
-        ? boardRow(j.r, j.bo.g.name, j.bo.w, waitA, bad) + alightRow(j.al.g.name, x.rideA, j.al.w)
+        ? boardRow(j.r, j.bo.g.name, j.bo.w, waitA, bad) + alightRow(STOPS[j.r.p[j.a]][2], x.rideA, j.al.w)
         : boardRow(j.a.r, j.a.bo.g.name, j.a.bo.w, waitA, bad)
-          + alightRow(j.tName, x.rideA, null)
-          + transferRow(j.b.r, j.tWalk ? j.tWalk.m : 0, bad ? '轉車' : waitB)
-          + alightRow(j.b.al.g.name, x.rideB, j.b.al.w);
+          + alightRow(STOPS[j.aStop][2], x.rideA, null)
+          + transferRow(j.b.r, STOPS[j.bStop][2], j.tWalk, waitB,
+                        j.aStop === j.bStop || (j.tWalk && j.tWalk.m < 40))
+          + alightRow(STOPS[j.b.r.p[j.b.ai]][2], x.rideB, j.b.al.w);
       const rk = x.kind === 'direct' ? j.r.k : j.b.r.k;
       const st = x.kind === 'direct' ? j.r.p[j.a] : j.b.r.p[j.b.ai];
       const totalTxt = bad
@@ -965,7 +972,9 @@
   const gmapWalk = (a, b) =>
     `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lon}&destination=${b.lat},${b.lon}&travelmode=walking`;
 
-  const walkLabel = w => w ? (w.est ? `約 ${fmtDist(w.m)}` : `${fmtDist(w.m)} / 約 ${Math.round(w.s / 60)} 分鐘`) : '—';
+  const walkLabel = w => w
+    ? `${fmtDist(w.m)} / 約 ${Math.max(1, Math.round(w.s / 60))} 分鐘${w.est ? '（估算）' : ''}`
+    : '—';
 
   /* ---------- settings ---------- */
   function renderSettings() {
