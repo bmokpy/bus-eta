@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v24';
+  const BUILD = 'v27';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -594,17 +594,225 @@
     }).filter(x => isFinite(x.lat) && isFinite(x.lon));
   }
 
+  const VALHALLA = 'https://valhalla1.openstreetmap.de/route';
+  const r5 = x => Math.round(x * 1e5) / 1e5;
+  const walkCache = new Map();
+  const WALK_KEY = 'buseta.walk.v1';
+
+  (function loadWalkCache() {
+    try {
+      const o = JSON.parse(localStorage.getItem(WALK_KEY) || '{}');
+      for (const k of Object.keys(o)) walkCache.set(k, o[k]);
+    } catch { /* ignore */ }
+  })();
+  function saveWalkCache() {
+    try {
+      const o = {};
+      let n = 0;
+      for (const [k, v] of walkCache) { if (n++ > 400) break; o[k] = v; }
+      localStorage.setItem(WALK_KEY, JSON.stringify(o));
+    } catch { /* quota */ }
+  }
+
+  /** fetch with a hard timeout so a dead routing server can never freeze the UI. */
+  async function fetchTimed(url, opts, ms) {
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), ms);
+    try { return await fetch(url, { ...opts, signal: ac.signal }); }
+    finally { clearTimeout(t); }
+  }
+
+  /**
+   * Real walking route between two points.
+   * Valhalla (FOSSGIS) first, OSRM foot as fallback, straight-line estimate as last resort.
+   */
   async function walkRoute(a, b) {
-    const u = `${OSRM_FOOT}${a.lon},${a.lat};${b.lon},${b.lat}?overview=false`;
-    const j = await getJson(u);
-    const r = j && j.routes && j.routes[0];
-    return r ? { m: r.distance, s: r.duration } : null;
+    const key = `${r5(a.lat)},${r5(a.lon)}>${r5(b.lat)},${r5(b.lon)}`;
+    if (walkCache.has(key)) return walkCache.get(key);
+    let out = null;
+    try {
+      const r = await fetchTimed(VALHALLA, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          locations: [{ lat: a.lat, lon: a.lon }, { lat: b.lat, lon: b.lon }],
+          costing: 'pedestrian',
+          directions_options: { units: 'kilometers' },
+        }),
+      }, 5000);
+      const j = await r.json();
+      const sm = j && j.trip && j.trip.summary;
+      if (sm && sm.length) out = { m: sm.length * 1000, s: sm.time };
+    } catch { /* try next */ }
+    if (!out) {
+      try {
+        const r = await fetchTimed(`${OSRM_FOOT}${a.lon},${a.lat};${b.lon},${b.lat}?overview=false`, null, 4000);
+        const j = await r.json();
+        const q = j && j.routes && j.routes[0];
+        if (q) out = { m: q.distance, s: q.duration };
+      } catch { /* estimate */ }
+    }
+    if (!out) {
+      const d = dist(a, b) * 1.35, sec = d / 1.25;   // street grid detour + 4.5 km/h
+      out = { m: d, s: sec, est: true };
+    }
+    walkCache.set(key, out);
+    saveWalkCache();
+    return out;
+  }
+
+  /** Run fn over items with a small concurrency cap (public routing server, be polite). */
+  async function mapLimit(items, limit, fn) {
+    const res = new Array(items.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) { const i = next++; res[i] = await fn(items[i], i); }
+    }));
+    return res;
+  }
+
+  /** One-bus journeys: walk → board → ride → walk to destination. */
+  async function planJourneys(destPt) {
+    if (!geo) return [];
+    const nearMe = GROUPS.filter(g => g.lat).map(g => [groupDist(g), g])
+      .sort((a, b) => a[0] - b[0]).slice(0, 8);
+    const nearDest = GROUPS.filter(g => g.lat).map(g => [dist(destPt, { lat: g.lat, lon: g.lon }), g])
+      .sort((a, b) => a[0] - b[0]).slice(0, 8);
+
+    const bw = await mapLimit(nearMe, 2, ([, g]) => walkRoute(geo, { lat: g.lat, lon: g.lon }));
+    const aw = await mapLimit(nearDest, 2, ([, g]) => walkRoute({ lat: g.lat, lon: g.lon }, destPt));
+
+    const board = new Map(), alight = new Map();
+    nearMe.forEach(([, g], n) => { const w = bw[n]; if (w && w.m <= 1600) for (const i of g.members) board.set(i, { g, w }); });
+    nearDest.forEach(([, g], n) => { const w = aw[n]; if (w && w.m <= 2000) for (const i of g.members) alight.set(i, { g, w }); });
+    if (!board.size || !alight.size) return [];
+
+    const night = new Date().getHours() < 5 || new Date().getHours() >= 23;
+    const usable = ROUTES.filter(r => night || !/^N\d/i.test(r.r));   // 通宵線唔好日頭建議
+    const out = [];
+    for (const r of usable) {
+      let b = -1;
+      for (let n = 0; n < r.p.length; n++) if (board.has(r.p[n])) { b = n; break; }
+      if (b < 0) continue;
+      let a = -1;
+      for (let n = r.p.length - 1; n > b; n--) if (alight.has(r.p[n])) { a = n; break; }
+      if (a < 0) continue;
+      const bo = board.get(r.p[b]), al = alight.get(r.p[a]);
+      out.push({ r, b, a, bo, al, walk: bo.w.m + al.w.m, ride: a - b });
+    }
+    out.sort((x, y) => x.walk - y.walk || x.ride - y.ride);
+    const seen = new Set(), uniq = [];
+    for (const j of out) {
+      const k = `${j.r.r}|${j.bo.g.key}|${j.al.g.key}`;
+      if (seen.has(k)) continue;
+      seen.add(k); uniq.push(j);
+      if (uniq.length === 6) break;
+    }
+
+    /* ---- one interchange: A → transfer stop → B ---- */
+    const fwd = new Map(), back = new Map();
+    for (const r of usable) {
+      let bi = -1;
+      for (let n = 0; n < r.p.length; n++) if (board.has(r.p[n])) { bi = n; break; }
+      let ai = -1;
+      for (let n = r.p.length - 1; n >= 0; n--) if (alight.has(r.p[n])) { ai = n; break; }
+      const direct = bi >= 0 && ai > bi;          // already in the direct list, no transfer needed
+      if (bi >= 0) {
+        const bo = board.get(r.p[bi]);
+        for (let n = bi; n < r.p.length; n++) {
+          const i = r.p[n];
+          if (!fwd.has(i)) fwd.set(i, []);
+          const arr = fwd.get(i);
+          if (arr.length < 4) arr.push({ r, n, bo, direct, bi });
+        }
+      }
+      if (ai >= 0) {
+        const al = alight.get(r.p[ai]);
+        for (let n = 0; n <= ai; n++) {
+          const i = r.p[n];
+          if (!back.has(i)) back.set(i, []);
+          const arr = back.get(i);
+          if (arr.length < 4) arr.push({ r, n, al, ai, direct });
+        }
+      }
+    }
+    const two = [];
+    for (const [i, fw] of fwd) {
+      const bk = back.get(i);
+      if (!bk) continue;
+      for (const f of fw) for (const b of bk) {
+        if (f.direct || b.direct) continue;               // one bus already does it
+        if (f.r.k === b.r.k || f.r.r === b.r.r) continue; // same bus, no point
+        if (board.has(i) || alight.has(i)) continue;      // transfer at the ends = no progress
+        const rideA = f.n - f.bi, rideB = b.ai - b.n;
+        two.push({
+          a: f, b, t: i, rideA, rideB,
+          walk: f.bo.w.m + b.al.w.m,
+          // rank by walking + roughly how much riding it costs, so silly detours sink
+          score: f.bo.w.m + b.al.w.m + 400 + 250 * (rideA + rideB),
+        });
+      }
+    }
+    two.sort((x, y) => x.score - y.score);
+    const seenT = new Set(), transfer = [];
+    for (const j of two) {
+      const k = `${j.a.r.r}|${j.b.r.r}`;
+      if (seenT.has(k)) continue;
+      seenT.add(k); transfer.push(j);
+      if (transfer.length === 4) break;
+    }
+    return { direct: uniq, transfer };
+  }
+
+  async function renderJourneys(slot, destPt) {
+    if (!slot) return;
+    if (!geo) { slot.innerHTML = '<div class="empty">開定位先計到由你位置出發嘅路線。</div>'; return; }
+    slot.innerHTML = '<div class="empty">計緊由你位置點去…</div>';
+    let plan = { direct: [], transfer: [] };
+    try {
+      plan = await Promise.race([
+        planJourneys(destPt),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 20000)),
+      ]);
+    } catch { plan = { direct: [], transfer: [] }; }
+    if (!slot.isConnected) return;
+    const open = (rk, stopIdx) => () => {
+      location.hash = `#/route/${encodeURIComponent(rk)}?s=${encodeURIComponent(STOP_GROUP[stopIdx].key)}`;
+    };
+    let html = '';
+    if (plan.direct.length) {
+      html += `<div class="sec-title">由你位置去（一程車）</div><div class="group">${plan.direct.map(j => `
+        <button class="hit journey" data-rk="${esc(j.r.k)}" data-st="${j.r.p[j.a]}">
+          <span class="badge ${COC[j.r.co]}">${esc(j.r.r)}</span>
+          <span class="t">
+            <div class="n">上車 ${esc(j.bo.g.name)} <span class="dist">行 ${walkLabel(j.bo.w)}</span></div>
+            <div class="s">落車 ${esc(j.al.g.name)} <span class="dist">行 ${walkLabel(j.al.w)}</span> · 坐 ${j.ride} 個站 · 往 ${esc(j.r.d)}</div>
+          </span>
+        </button>`).join('')}</div>`;
+    }
+    if (plan.transfer.length) {
+      html += `<div class="sec-title">要轉一次車</div><div class="group">${plan.transfer.map(j => `
+        <button class="hit journey" data-rk="${esc(j.b.r.k)}" data-st="${j.b.r.p[j.b.ai]}">
+          <span class="t">
+            <div class="n"><span class="badge ${COC[j.a.r.co]}">${esc(j.a.r.r)}</span> → ${esc(STOPS[j.t][2])} → <span class="badge ${COC[j.b.r.co]}">${esc(j.b.r.r)}</span></div>
+            <div class="s">上車 ${esc(j.a.bo.g.name)} 行 ${walkLabel(j.a.bo.w)} · 坐 ${j.rideA} 個站轉 ${esc(STOPS[j.t][2])} · 再坐 ${j.rideB} 個站 · 落車 ${esc(j.b.al.g.name)} 行 ${walkLabel(j.b.al.w)}</div>
+          </span>
+        </button>`).join('')}</div>`;
+    }
+    if (!html) {
+      slot.innerHTML = '<div class="empty">附近 1.5 公里內冇直達或一轉車嘅路線，試下用「附近」睇有咩車搭。</div>';
+      return;
+    }
+    slot.innerHTML = html;
+    slot.querySelectorAll('[data-rk]').forEach(btn => {
+      btn.onclick = open(btn.dataset.rk, +btn.dataset.st);
+    });
   }
 
   const gmapWalk = (a, b) =>
     `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lon}&destination=${b.lat},${b.lon}&travelmode=walking`;
 
-  const walkLabel = w => w ? `${fmtDist(w.m)} / 約 ${Math.round(w.s / 60)} 分鐘` : '—';
+  const walkLabel = w => w ? (w.est ? `約 ${fmtDist(w.m)}` : `${fmtDist(w.m)} / 約 ${Math.round(w.s / 60)} 分鐘`) : '—';
 
   /* ---------- settings ---------- */
   function renderSettings() {
@@ -682,10 +890,13 @@
           <div class="setlabel">${esc(chosen.name)}</div>
           <div class="meta">${esc(chosen.detail || '')} · ${chosen.lat.toFixed(5)}, ${chosen.lon.toFixed(5)}</div>
         </div><button class="pill" id="cleardest">清除</button></div></div>
+        <div id="jslot"></div>
         <div class="empty" id="dloading">計算最近嘅站…</div>`;
       document.getElementById('cleardest').onclick = () => { dest = null; writeDest(); renderDest(); };
 
       // nearest to the DESTINATION, not to me
+      renderJourneys(document.getElementById('jslot'), chosen);
+
       const cands = GROUPS.map(g => {
         let d = Infinity;
         for (const m of g.members) {
