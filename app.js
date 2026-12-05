@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v39';
+  const BUILD = 'v40';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -825,7 +825,7 @@
       .map(e => (new Date(e.eta) - Date.now()) / 60000)
       .filter(m => m > -0.5)
       .sort((a, b) => a - b);
-    return waits.length ? { ok: true, wait: Math.max(0, Math.round(waits[0])) } : { ok: false };
+    return waits.length ? { ok: true, waits: waits.map(m => Math.max(0, Math.round(m))) } : { ok: false };
   }
 
   const MINS_PER_STOP = 1.5;              // rough in-town average, only for ranking/estimate
@@ -880,10 +880,28 @@
       const rideB = x.kind === 'direct' ? 0 : rideMin(j.rideB);
       const wIn = x.kind === 'direct' ? j.bo.w : j.a.bo.w;
       const wOut = x.kind === 'direct' ? j.al.w : j.b.al.w;
-      const total = walkMin(wIn) + (a.wait ?? 5) + rideA
-        + (x.kind === 'direct' ? 0 : walkMin(j.tWalk) + ((b && b.wait) ?? 5) + rideB)
+      const waitA = a.waits ? a.waits[0] : null;
+
+      // you only reach the interchange after walking, waiting, riding and changing platform,
+      // so the 2nd bus must be the first one leaving AFTER that moment
+      let waitB = null, waitBEst = false, arriveAt = 0, headway = null;
+      if (x.kind !== 'direct') {
+        arriveAt = walkMin(wIn) + (waitA ?? 5) + rideA + walkMin(j.tWalk);
+        const ws = (b && b.waits) || [];
+        const cands = ws.map(w => w - arriveAt).filter(w => w >= -0.5);
+        if (cands.length) waitB = Math.max(0, Math.round(cands[0]));
+        else if (ws.length) {
+          // only a few ETAs are published; estimate from the headway between them
+          const gaps = ws.slice(1).map((w, i) => w - ws[i]).filter(g => g > 0).sort((p, q) => p - q);
+          headway = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 15;
+          waitB = Math.max(2, Math.round(headway / 2));
+          waitBEst = true;
+        }
+      }
+      const total = walkMin(wIn) + (waitA ?? 5) + rideA
+        + (x.kind === 'direct' ? 0 : walkMin(j.tWalk) + (waitB ?? 8) + rideB)
         + walkMin(wOut);
-      return { ...x, live, a, b, rideA, rideB, total };
+      return { ...x, live, a, b, rideA, rideB, waitA, waitB, waitBEst, headway, arriveAt, total };
     });
     if (!slot.isConnected) return;
 
@@ -892,10 +910,10 @@
 
     const badge = r => `<span class="badge ${COC[r.co]}">${esc(r.r)}</span>`;
     // two rows per leg: where you get on, then where you get off
-    const legRows = (r, from, to, walkTo, waitMin, rideM, walkAfter, bad) => `
+    const legRows = (r, from, to, walkTo, waitTxt, rideM, walkAfter, bad) => `
       <div class="jleg">${badge(r)}<div class="jt">
         <div class="n">上車 ${esc(from)}${bad ? ' <span class="offtag">而家冇班次</span>' : ''}</div>
-        <div class="s">${walkTo ? `行 ${walkLabel(walkTo)} · ` : ''}${bad ? '冇班次' : (waitMin == null ? '班次未知' : `下班 ${waitMin} 分`)}</div>
+        <div class="s">${walkTo ? `行 ${walkLabel(walkTo)} · ` : ''}${bad ? '冇班次' : waitTxt}</div>
       </div></div>
       <div class="jleg"><span class="jdot"></span><div class="jt">
         <div class="n">落車 ${esc(to)}</div>
@@ -904,16 +922,19 @@
 
     const row = (x, bad) => {
       const j = x.j;
+      const waitTxtA = x.waitA == null ? '班次未知' : `下班 ${x.waitA} 分`;
+      const waitTxtB = x.waitB == null ? '轉車後班次未確認'
+        : x.waitBEst ? `到站後約等 ${x.waitB} 分（按班距估）` : `到站後等 ${x.waitB} 分`;
       const legs = x.kind === 'direct'
-        ? legRows(j.r, j.bo.g.name, j.al.g.name, j.bo.w, x.a.wait, x.rideA, j.al.w, bad)
-        : legRows(j.a.r, j.a.bo.g.name, j.tName, j.a.bo.w, x.a.wait, x.rideA, null, bad)
+        ? legRows(j.r, j.bo.g.name, j.al.g.name, j.bo.w, waitTxtA, x.rideA, j.al.w, bad)
+        : legRows(j.a.r, j.a.bo.g.name, j.tName, j.a.bo.w, waitTxtA, x.rideA, null, bad)
           + `<div class="jtransfer">轉車 · ${esc(j.tName)}${j.tWalk && j.tWalk.m >= 40 ? ` · 行 ${fmtDist(j.tWalk.m)}` : ''}</div>`
-          + legRows(j.b.r, j.tName, j.b.al.g.name, null, (x.b || {}).wait, x.rideB, j.b.al.w, bad);
+          + legRows(j.b.r, j.tName, j.b.al.g.name, null, waitTxtB, x.rideB, j.b.al.w, bad);
       const rk = x.kind === 'direct' ? j.r.k : j.b.r.k;
       const st = x.kind === 'direct' ? j.r.p[j.a] : j.b.r.p[j.b.ai];
       const totalTxt = bad
         ? `全程約 ${x.total} 分鐘（未計班次）`
-        : `全程約 ${x.total} 分鐘${x.a.wait == null ? '（班次未確認）' : ''}`;
+        : `全程約 ${x.total} 分鐘${x.waitA == null || (x.kind !== 'direct' && x.waitB == null) ? '（班次未確認）' : x.waitBEst ? '（含估算轉車時間）' : ''}`;
       return `<button class="jcard${bad ? ' off' : ''}" data-rk="${esc(rk)}" data-st="${st}">
         ${legs}
         <div class="jtotal">${totalTxt}</div>
