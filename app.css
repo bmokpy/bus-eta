@@ -215,3 +215,5 @@ body{
 .jtotal{margin-top:6px;font-size:13px;font-weight:700;color:var(--accent)}
 .jdot{width:34px;display:flex;justify-content:center}
 .jdot::before{content:"";width:2px;height:26px;background:var(--line);border-radius:2px}
+.jtransfer{display:flex;align-items:center;gap:8px}
+.jbreak{font-weight:500;color:var(--ink2);font-size:12px;margin-left:8px}

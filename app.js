@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v40';
+  const BUILD = 'v41';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -901,7 +901,11 @@
       const total = walkMin(wIn) + (waitA ?? 5) + rideA
         + (x.kind === 'direct' ? 0 : walkMin(j.tWalk) + (waitB ?? 8) + rideB)
         + walkMin(wOut);
-      return { ...x, live, a, b, rideA, rideB, waitA, waitB, waitBEst, headway, arriveAt, total };
+      const walkTotal = walkMin(wIn) + (x.kind === 'direct' ? 0 : walkMin(j.tWalk)) + walkMin(wOut);
+      const waitTotal = (waitA ?? 5) + (x.kind === 'direct' ? 0 : (waitB ?? 8));
+      const rideTotal = rideA + rideB;
+      return { ...x, live, a, b, rideA, rideB, walkTotal, waitTotal, rideTotal,
+               waitA, waitB, waitBEst, headway, arriveAt, total };
     });
     if (!slot.isConnected) return;
 
@@ -909,35 +913,40 @@
     const off = judged.filter(x => x.live === false).sort((x, y) => x.total - y.total);
 
     const badge = r => `<span class="badge ${COC[r.co]}">${esc(r.r)}</span>`;
-    // two rows per leg: where you get on, then where you get off
-    const legRows = (r, from, to, walkTo, waitTxt, rideM, walkAfter, bad) => `
+    // one row per event: board, alight, transfer — each stop name appears once
+    const boardRow = (r, from, walkTo, waitTxt, bad) => `
       <div class="jleg">${badge(r)}<div class="jt">
         <div class="n">上車 ${esc(from)}${bad ? ' <span class="offtag">而家冇班次</span>' : ''}</div>
         <div class="s">${walkTo ? `行 ${walkLabel(walkTo)} · ` : ''}${bad ? '冇班次' : waitTxt}</div>
-      </div></div>
+      </div></div>`;
+    const alightRow = (to, rideM, walkAfter) => `
       <div class="jleg"><span class="jdot"></span><div class="jt">
         <div class="n">落車 ${esc(to)}</div>
         <div class="s">車程約 ${rideM} 分${walkAfter ? ` · 再行 ${walkLabel(walkAfter)}` : ''}</div>
       </div></div>`;
+    const transferRow = (r, walkM, waitTxt) => `
+      <div class="jtransfer">${badge(r)}<span>${walkM && walkM >= 40 ? `行 ${fmtDist(walkM)} · ` : ''}${waitTxt}</span></div>`;
 
     const row = (x, bad) => {
       const j = x.j;
-      const waitTxtA = x.waitA == null ? '班次未知' : `下班 ${x.waitA} 分`;
-      const waitTxtB = x.waitB == null ? '轉車後班次未確認'
-        : x.waitBEst ? `到站後約等 ${x.waitB} 分（按班距估）` : `到站後等 ${x.waitB} 分`;
+      const waitA = x.waitA == null ? '班次未知' : `等 ${x.waitA} 分鐘`;
+      const waitB = x.waitB == null ? '轉車後班次未確認'
+        : x.waitBEst ? `到站後約等 ${x.waitB} 分鐘（按班距估）` : `到站後等 ${x.waitB} 分鐘`;
       const legs = x.kind === 'direct'
-        ? legRows(j.r, j.bo.g.name, j.al.g.name, j.bo.w, waitTxtA, x.rideA, j.al.w, bad)
-        : legRows(j.a.r, j.a.bo.g.name, j.tName, j.a.bo.w, waitTxtA, x.rideA, null, bad)
-          + `<div class="jtransfer">轉車 · ${esc(j.tName)}${j.tWalk && j.tWalk.m >= 40 ? ` · 行 ${fmtDist(j.tWalk.m)}` : ''}</div>`
-          + legRows(j.b.r, j.tName, j.b.al.g.name, null, waitTxtB, x.rideB, j.b.al.w, bad);
+        ? boardRow(j.r, j.bo.g.name, j.bo.w, waitA, bad) + alightRow(j.al.g.name, x.rideA, j.al.w)
+        : boardRow(j.a.r, j.a.bo.g.name, j.a.bo.w, waitA, bad)
+          + alightRow(j.tName, x.rideA, null)
+          + transferRow(j.b.r, j.tWalk ? j.tWalk.m : 0, bad ? '轉車' : waitB)
+          + alightRow(j.b.al.g.name, x.rideB, j.b.al.w);
       const rk = x.kind === 'direct' ? j.r.k : j.b.r.k;
       const st = x.kind === 'direct' ? j.r.p[j.a] : j.b.r.p[j.b.ai];
       const totalTxt = bad
         ? `全程約 ${x.total} 分鐘（未計班次）`
-        : `全程約 ${x.total} 分鐘${x.waitA == null || (x.kind !== 'direct' && x.waitB == null) ? '（班次未確認）' : x.waitBEst ? '（含估算轉車時間）' : ''}`;
+        : `全程約 ${x.total} 分鐘`;
+      const brk = bad ? '' : `<span class="jbreak">行 ${x.walkTotal} · 等 ${x.waitTotal} · 車 ${x.rideTotal}</span>`;
       return `<button class="jcard${bad ? ' off' : ''}" data-rk="${esc(rk)}" data-st="${st}">
         ${legs}
-        <div class="jtotal">${totalTxt}</div>
+        <div class="jtotal">${totalTxt}${brk}</div>
       </button>`;
     };
 
