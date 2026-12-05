@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v17';
+  const BUILD = 'v18';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -269,7 +269,7 @@
   const WX_STATIONS = [
     ['京士柏', 22.3119, 114.1722], ['香港天文台', 22.3022, 114.1742], ['黃竹坑', 22.2480, 114.1700],
     ['打鼓嶺', 22.5286, 114.1567], ['流浮山', 22.4689, 113.9836], ['大埔', 22.4483, 114.1783],
-    ['沙田', 22.3860, 114.2070], ['屯門', 22.3883, 113.9667], ['將軍澳', 22.3117, 114.2603],
+    ['沙田', 22.4025, 114.2100], ['屯門', 22.3883, 113.9667], ['將軍澳', 22.3117, 114.2603],
     ['西貢', 22.3822, 114.2736], ['赤鱲角', 22.3092, 113.9147], ['青衣', 22.3450, 114.1067],
     ['石崗', 22.4333, 114.0833], ['荃灣可觀', 22.3722, 114.1167], ['荃灣城門谷', 22.3833, 114.1333],
     ['香港公園', 22.2783, 114.1617], ['筲箕灣', 22.2794, 114.2285], ['九龍城', 22.3300, 114.1900],
@@ -571,7 +571,7 @@
       <div id="results"></div>`;
     const q = document.getElementById('q');
     q.oninput = () => runSearch(q.value.trim());
-    document.getElementById('near').onclick = nearby;
+    document.getElementById('near').onclick = () => { q.value = ''; runSearch(''); };
     runSearch('');
     setTimeout(() => q.focus(), 60);
   }
@@ -695,6 +695,16 @@
           <span class="t"><div class="n"><b>${esc(r.r)}</b>　${esc(labels(r).o)} → ${esc(labels(r).d)}</div>
           <div class="s">${(() => { const n = nearestOnRoute(r); return n ? '最近站：' + esc(n.name) + ' · ' + fmtDist(n.d) : r.p.length + ' 個站'; })()}</div></span>
         </button>`).join('')}</div>` : '')
+      + (() => {
+        const near = nearbyMatches(term, 5);
+        if (!near.length) return '';
+        return `<div class="sec-title">附近（${esc(term)}）</div><div class="group">${near.map(([d, g]) => `
+          <button class="hit" data-g="${esc(g.key)}">
+            <span class="co ${COC[g.co]}">${CO[g.co]}</span>
+            <span class="t"><div class="n">${esc(g.name)}</div><div class="s">${esc(routeSummary(g))}</div></span>
+            <span class="d">${fmtDist(d)}</span>
+          </button>`).join('')}</div>`;
+      })()
       + (groups.length ? `<div class="sec-title">車站</div><div class="group">${groups.map(g => {
         const d = groupDist(g);
         return `<button class="hit" data-g="${esc(g.key)}">
@@ -708,37 +718,65 @@
     wireHits(box);
   }
 
+  /** Nearest stop groups that match a keyword (station name or a route number serving it). */
+  function nearbyMatches(term, limit) {
+    if (!geo) return [];
+    const t = term.toLowerCase();
+    const out = [];
+    for (const g of GROUPS) {
+      const nameHit = (g.name + ' ' + (g.nameEn || '')).toLowerCase().includes(t);
+      const routeHit = !nameHit && g.routes.some(r => r.r.toLowerCase().includes(t));
+      if (!nameHit && !routeHit) continue;
+      const d = groupDist(g);
+      if (d == null) continue;
+      out.push([d, g]);
+    }
+    out.sort((a, b) => a[0] - b[0]);
+    return out.slice(0, limit);
+  }
+
   function wireHits(box) {
     box.querySelectorAll('[data-route]').forEach(b => b.onclick = () => { location.hash = '#/route/' + encodeURIComponent(b.dataset.route); });
     box.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { location.hash = '#/stop/' + encodeURIComponent(b.dataset.g); });
   }
 
+  function renderNearbyList(limit) {
+    const box = document.getElementById('results');
+    const scored = GROUPS.map(g => [groupDist(g), g]).filter(([d]) => d != null);
+    scored.sort((a, b) => a[0] - b[0]);
+    box.innerHTML = `<div class="sec-title">最近嘅站</div><div class="group">${scored.slice(0, limit || 12).map(([d, g]) => `
+      <button class="hit" data-g="${esc(g.key)}">
+        <span class="co ${COC[g.co]}">${CO[g.co]}</span>
+        <span class="t"><div class="n">${esc(g.name)}</div><div class="s">${esc(routeSummary(g))}</div></span>
+        <span class="d">${fmtDist(d)}</span>
+      </button>`).join('')}</div>`;
+    wireHits(box);
+  }
+
   function nearby() {
     const box = document.getElementById('results');
-    if (!navigator.geolocation) { box.innerHTML = '<div class="empty">此瀏覽器不支援定位，可以直接搜尋站名。</div>'; return; }
-    box.innerHTML = '<div class="empty">定位中…</div>';
     const idle = () => { const q = document.getElementById('q'); return !q || !q.value.trim(); };
+
+    // known position: paint immediately, then refresh quietly in the background
+    if (geo) renderNearbyList(12); else box.innerHTML = '<div class="empty">定位中…</div>';
+    if (!navigator.geolocation) {
+      if (!geo) box.innerHTML = '<div class="empty">此瀏覽器不支援定位，可以直接搜尋站名。</div>';
+      return;
+    }
+
     const fallback = setTimeout(() => {
       if (!geo && idle()) box.innerHTML = '<div class="empty"><b>攞唔到位置</b>可以喺上面搜尋站名，或者喺手機設定開啟定位。</div>';
     }, 9000);
+
     navigator.geolocation.getCurrentPosition(p => {
       clearTimeout(fallback);
       geo = { lat: p.coords.latitude, lon: p.coords.longitude };
       loadWeather();
-      const q = document.getElementById('q');
-      if (q && q.value.trim()) { runSearch(q.value.trim()); return; }
-      const scored = GROUPS.map(g => [groupDist(g), g]).filter(([d]) => d != null);
-      scored.sort((a, b) => a[0] - b[0]);
-      box.innerHTML = `<div class="sec-title">最近嘅站</div><div class="group">${scored.slice(0, 12).map(([d, g]) => `
-        <button class="hit" data-g="${esc(g.key)}">
-          <span class="co ${COC[g.co]}">${CO[g.co]}</span>
-          <span class="t"><div class="n">${esc(g.name)}</div><div class="s">${esc(routeSummary(g))}</div></span>
-          <span class="d">${fmtDist(d)}</span>
-        </button>`).join('')}</div>`;
-      wireHits(box);
+      if (idle()) renderNearbyList(12);
+      else { const q = document.getElementById('q'); runSearch(q.value.trim()); }
     }, () => {
       clearTimeout(fallback);
-      if (idle()) box.innerHTML = '<div class="empty"><b>攞唔到位置</b>可以喺上面直接搜尋站名，或者喺瀏覽器設定開啟定位。</div>';
+      if (!geo && idle()) box.innerHTML = '<div class="empty"><b>攞唔到位置</b>可以喺上面直接搜尋站名，或者喺瀏覽器設定開啟定位。</div>';
     }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
   }
 
