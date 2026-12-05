@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v44';
+  const BUILD = 'v47';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -592,6 +592,8 @@
   }
   const writeDest = () => localStorage.setItem('buseta.dest.v1', JSON.stringify(dest));
 
+  const inHK = p => p.lat > 22.13 && p.lat < 22.57 && p.lon > 113.82 && p.lon < 114.45;
+
   async function geocode(q) {
     const near = geo ? `&lat=${geo.lat}&lon=${geo.lon}` : '&lat=22.32&lon=114.17';
     const j = await getJson(`${PHOTON}?q=${encodeURIComponent(q)}&limit=6&lang=default${near}`);
@@ -601,7 +603,9 @@
       const main = [p.name, p.street, p.housenumber].filter(Boolean).join(' ');
       const detail = [p.district, p.city, p.state].filter(Boolean).join(' · ');
       return { name: main || detail, detail, lat, lon };
-    }).filter(x => isFinite(x.lat) && isFinite(x.lon));
+    }).filter(x => isFinite(x.lat) && isFinite(x.lon))
+      // keep Hong Kong hits first: same names exist across the border (沙田 in 深圳 etc.)
+      .sort((a, b) => (inHK(b) ? 1 : 0) - (inHK(a) ? 1 : 0));
   }
 
   const VALHALLA = 'https://valhalla1.openstreetmap.de/route';
@@ -913,50 +917,49 @@
     const off = judged.filter(x => x.live === false).sort((x, y) => x.total - y.total);
 
     const badge = r => `<span class="badge ${COC[r.co]}">${esc(r.r)}</span>`;
-    // one row per event: board, alight, transfer — each stop name appears once
-    const boardRow = (r, from, walkTo, waitTxt, bad) => `
-      <div class="jleg">${badge(r)}<div class="jt">
-        <div class="n">上車 ${esc(from)}${bad ? ' <span class="offtag">而家冇班次</span>' : ''}</div>
-        <div class="s">${walkTo ? `行 ${walkLabel(walkTo)} · ` : ''}${bad ? '冇班次' : waitTxt}</div>
-      </div></div>`;
-    const alightRow = (to, rideM, walkAfter) => `
-      <div class="jleg"><span class="jdot"></span><div class="jt">
-        <div class="n">落車 ${esc(to)}</div>
-        <div class="s">車程約 ${rideM} 分${walkAfter ? ` · 再行 ${walkLabel(walkAfter)}` : ''}</div>
-      </div></div>`;
-    const transferRow = (r, boardName, offName, walk, waitTxt, sameStop) => {
-      const sub = [sameStop ? '原站上車，唔使行' : `行 ${walkLabel(walk)}`, waitTxt].filter(Boolean).join(' · ');
-      // only name the boarding stop when it is actually a different stop
-      const title = sameStop ? '轉車'
-        : (boardName === offName ? '轉車 · 附近月台' : `轉車 · 上車 ${esc(boardName)}`);
-      return `
-      <div class="jleg">${badge(r)}<div class="jt">
-        <div class="n">${title}</div>
-        <div class="s">${sub}</div>
-      </div></div>`;
-    };
+
+    const markBadge = r => `<span class="jmark"><span class="badge ${COC[r.co]}">${esc(r.r)}</span></span>`;
+    const markDot = `<span class="jmark"><span class="dot"></span></span>`;
+    const step = (mark, title, sub, extra = '') =>
+      `<div class="jstep">${mark}<div class="jbody">
+         <div class="jt1">${title}${extra}</div>
+         <div class="jt2">${sub}</div>
+       </div></div>`;
 
     const row = (x, bad) => {
       const j = x.j;
       const waitA = x.waitA == null ? '班次未知' : `等 ${x.waitA} 分鐘`;
       const waitB = bad ? '' : (x.waitB == null ? '轉車後班次未確認'
         : x.waitBEst ? `到站後約等 ${x.waitB} 分鐘（按班距估）` : `到站後等 ${x.waitB} 分鐘`);
-      const legs = x.kind === 'direct'
-        ? boardRow(j.r, j.bo.g.name, j.bo.w, waitA, bad) + alightRow(STOPS[j.r.p[j.a]][2], x.rideA, j.al.w)
-        : boardRow(j.a.r, j.a.bo.g.name, j.a.bo.w, waitA, bad)
-          + alightRow(STOPS[j.aStop][2], x.rideA, null)
-          + transferRow(j.b.r, STOPS[j.bStop][2], STOPS[j.aStop][2], j.tWalk, waitB,
-                        j.aStop === j.bStop || (j.tWalk && j.tWalk.m < 40))
-          + alightRow(STOPS[j.b.r.p[j.b.ai]][2], x.rideB, j.b.al.w);
+      const badTag = '';   // the card header already says it
+
+      let steps = '';
+      if (x.kind === 'direct') {
+        steps = step(markBadge(j.r), `上車 ${esc(j.bo.g.name)}`, `行 ${walkLabel(j.bo.w)}${bad ? '' : ' · ' + waitA}`)
+          + step(markDot, `落車 ${esc(STOPS[j.r.p[j.a]][2])}`,
+                 `車程約 ${x.rideA} 分鐘 · 再行 ${walkLabel(j.al.w)}`);
+      } else {
+        const sameStop = j.aStop === j.bStop || (j.tWalk && j.tWalk.m < 40);
+        const offName = STOPS[j.aStop][2], boardName = STOPS[j.bStop][2];
+        const tTitle = sameStop ? '轉車'
+          : (boardName === offName ? '轉車 · 附近月台' : `轉車 · 上車 ${esc(boardName)}`);
+        const tSub = [sameStop ? '原站上車' : `行 ${walkLabel(j.tWalk)}`, waitB].filter(Boolean).join(' · ');
+        steps = step(markBadge(j.a.r), `上車 ${esc(j.a.bo.g.name)}`, `行 ${walkLabel(j.a.bo.w)}${bad ? '' : ' · ' + waitA}`)
+          + step(markDot, `落車 ${esc(offName)}`, `車程約 ${x.rideA} 分鐘`)
+          + step(markBadge(j.b.r), tTitle, tSub || '轉車')
+          + step(markDot, `落車 ${esc(STOPS[j.b.r.p[j.b.ai]][2])}`,
+                 `車程約 ${x.rideB} 分鐘 · 再行 ${walkLabel(j.b.al.w)}`);
+      }
+
       const rk = x.kind === 'direct' ? j.r.k : j.b.r.k;
       const st = x.kind === 'direct' ? j.r.p[j.a] : j.b.r.p[j.b.ai];
-      const totalTxt = bad
-        ? `全程約 ${x.total} 分鐘（未計班次）`
-        : `全程約 ${x.total} 分鐘`;
-      const brk = bad ? '' : `<span class="jbreak">行 ${x.walkTotal} · 等 ${x.waitTotal} · 車 ${x.rideTotal}</span>`;
+      const chips = bad ? '' : `<span class="chips"><i>行 ${x.walkTotal}</i><i>等 ${x.waitTotal}</i><i>車 ${x.rideTotal}</i></span>`;
       return `<button class="jcard${bad ? ' off' : ''}" data-rk="${esc(rk)}" data-st="${st}">
-        ${legs}
-        <div class="jtotal">${totalTxt}${brk}</div>
+        <div class="jhead">
+          <span class="jbig">${x.total}<em>分鐘</em></span>
+          ${chips || '<span class="offtag">而家冇班次</span>'}
+        </div>
+        <div class="jsteps">${steps}</div>
       </button>`;
     };
 
