@@ -126,6 +126,9 @@ body{
 .switch.on i{transform:translateX(18px)}
 .rowlink{cursor:pointer}
 .row.hl{background:var(--accent-soft); box-shadow:inset 3px 0 0 var(--accent)}
+.offtag{font-size:11px;font-weight:700;color:#b3261e;background:#fdeceb;border-radius:6px;padding:1px 6px;white-space:nowrap}
+.hit.off{opacity:.62}
+@media (prefers-color-scheme: dark){ .offtag{background:#4a1f1c;color:#ff9d95} }
 .rowlink:active{background:var(--accent-soft)}
 .dur{
   flex:0 0 auto; min-width:58px; display:flex; flex-direction:column; align-items:flex-end; gap:1px;

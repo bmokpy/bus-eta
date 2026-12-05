@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v27';
+  const BUILD = 'v28';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -764,6 +764,16 @@
     return { direct: uniq, transfer };
   }
 
+  /** Is this route actually running right now? (a real ETA within 3 h at this stop) */
+  async function liveNow(g, routeNo) {
+    try {
+      const rows = await fetchGroup(g);
+      const r = rows.find(x => x.route === routeNo);
+      if (!r) return false;
+      return (r.etas || []).some(e => e.eta && (new Date(e.eta) - Date.now()) < 3 * 3600e3);
+    } catch { return null; }   // network trouble: don't hide anything
+  }
+
   async function renderJourneys(slot, destPt) {
     if (!slot) return;
     if (!geo) { slot.innerHTML = '<div class="empty">開定位先計到由你位置出發嘅路線。</div>'; return; }
@@ -776,36 +786,64 @@
       ]);
     } catch { plan = { direct: [], transfer: [] }; }
     if (!slot.isConnected) return;
-    const open = (rk, stopIdx) => () => {
-      location.hash = `#/route/${encodeURIComponent(rk)}?s=${encodeURIComponent(STOP_GROUP[stopIdx].key)}`;
-    };
-    let html = '';
-    if (plan.direct.length) {
-      html += `<div class="sec-title">由你位置去（一程車）</div><div class="group">${plan.direct.map(j => `
-        <button class="hit journey" data-rk="${esc(j.r.k)}" data-st="${j.r.p[j.a]}">
-          <span class="badge ${COC[j.r.co]}">${esc(j.r.r)}</span>
-          <span class="t">
-            <div class="n">上車 ${esc(j.bo.g.name)} <span class="dist">行 ${walkLabel(j.bo.w)}</span></div>
-            <div class="s">落車 ${esc(j.al.g.name)} <span class="dist">行 ${walkLabel(j.al.w)}</span> · 坐 ${j.ride} 個站 · 往 ${esc(j.r.d)}</div>
-          </span>
-        </button>`).join('')}</div>`;
-    }
-    if (plan.transfer.length) {
-      html += `<div class="sec-title">要轉一次車</div><div class="group">${plan.transfer.map(j => `
-        <button class="hit journey" data-rk="${esc(j.b.r.k)}" data-st="${j.b.r.p[j.b.ai]}">
-          <span class="t">
-            <div class="n"><span class="badge ${COC[j.a.r.co]}">${esc(j.a.r.r)}</span> → ${esc(STOPS[j.t][2])} → <span class="badge ${COC[j.b.r.co]}">${esc(j.b.r.r)}</span></div>
-            <div class="s">上車 ${esc(j.a.bo.g.name)} 行 ${walkLabel(j.a.bo.w)} · 坐 ${j.rideA} 個站轉 ${esc(STOPS[j.t][2])} · 再坐 ${j.rideB} 個站 · 落車 ${esc(j.b.al.g.name)} 行 ${walkLabel(j.b.al.w)}</div>
-          </span>
-        </button>`).join('')}</div>`;
-    }
-    if (!html) {
+
+    const items = [
+      ...plan.direct.map(j => ({ kind: 'direct', j })),
+      ...plan.transfer.map(j => ({ kind: 'transfer', j })),
+    ];
+    if (!items.length) {
       slot.innerHTML = '<div class="empty">附近 1.5 公里內冇直達或一轉車嘅路線，試下用「附近」睇有咩車搭。</div>';
       return;
     }
+
+    // check the first (and for transfers, the second) bus is actually running now
+    slot.innerHTML = '<div class="empty">查緊邊啲路線而家開緊…</div>';
+    const judged = await mapLimit(items, 2, async it => {
+      const j = it.j;
+      let live;
+      if (it.kind === 'direct') live = await liveNow(j.bo.g, j.r.r);
+      else {
+        const a = await liveNow(j.a.bo.g, j.a.r.r);
+        if (a === false) live = false;
+        else {
+          const b = await liveNow(STOP_GROUP[j.t], j.b.r.r);
+          live = (a === null || b === null) ? null : b;
+        }
+      }
+      return { ...it, live };
+    });
+    if (!slot.isConnected) return;
+
+    const on = judged.filter(x => x.live !== false);
+    const off = judged.filter(x => x.live === false);
+
+    const rowDirect = (j, bad) => `
+        <button class="hit journey${bad ? ' off' : ''}" data-rk="${esc(j.r.k)}" data-st="${j.r.p[j.a]}">
+          <span class="badge ${COC[j.r.co]}">${esc(j.r.r)}</span>
+          <span class="t">
+            <div class="n">上車 ${esc(j.bo.g.name)} <span class="dist">行 ${walkLabel(j.bo.w)}</span>${bad ? ' <span class="offtag">而家冇班次</span>' : ''}</div>
+            <div class="s">落車 ${esc(j.al.g.name)} <span class="dist">行 ${walkLabel(j.al.w)}</span> · 坐 ${j.ride} 個站 · 往 ${esc(j.r.d)}</div>
+          </span>
+        </button>`;
+    const rowTransfer = (j, bad) => `
+        <button class="hit journey${bad ? ' off' : ''}" data-rk="${esc(j.b.r.k)}" data-st="${j.b.r.p[j.b.ai]}">
+          <span class="t">
+            <div class="n"><span class="badge ${COC[j.a.r.co]}">${esc(j.a.r.r)}</span> → ${esc(STOPS[j.t][2])} → <span class="badge ${COC[j.b.r.co]}">${esc(j.b.r.r)}</span>${bad ? ' <span class="offtag">而家冇班次</span>' : ''}</div>
+            <div class="s">上車 ${esc(j.a.bo.g.name)} 行 ${walkLabel(j.a.bo.w)} · 坐 ${j.rideA} 個站轉 ${esc(STOPS[j.t][2])} · 再坐 ${j.rideB} 個站 · 落車 ${esc(j.b.al.g.name)} 行 ${walkLabel(j.b.al.w)}</div>
+          </span>
+        </button>`;
+
+    let html = '';
+    const onDirect = on.filter(x => x.kind === 'direct'), onTr = on.filter(x => x.kind === 'transfer');
+    if (onDirect.length) html += `<div class="sec-title">由你位置去（一程車）</div><div class="group">${onDirect.map(x => rowDirect(x.j)).join('')}</div>`;
+    if (onTr.length) html += `<div class="sec-title">要轉一次車</div><div class="group">${onTr.map(x => rowTransfer(x.j)).join('')}</div>`;
+    if (!on.length) html += '<div class="empty">而家附近冇路線開緊去呢個目的地，下面係時段限定嘅選擇。</div>';
+    if (off.length) {
+      html += `<div class="sec-title">而家冇班次（時段限定，唔好用）</div><div class="group">${off.map(x => x.kind === 'direct' ? rowDirect(x.j, true) : rowTransfer(x.j, true)).join('')}</div>`;
+    }
     slot.innerHTML = html;
-    slot.querySelectorAll('[data-rk]').forEach(btn => {
-      btn.onclick = open(btn.dataset.rk, +btn.dataset.st);
+    slot.querySelectorAll('[data-rk]').forEach(btn => btn.onclick = () => {
+      location.hash = `#/route/${encodeURIComponent(btn.dataset.rk)}?s=${encodeURIComponent(STOP_GROUP[+btn.dataset.st].key)}`;
     });
   }
 
