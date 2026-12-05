@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v30';
+  const BUILD = 'v31';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -754,11 +754,12 @@
         const rideA = f.n - f.bi, rideB = b.ai - b.n;
         if (rideA <= 0 || rideB <= 0) continue;
         const tg = STOP_GROUP[f.r.p[f.n]];
+        const isBbi = /轉車站/.test(tg ? tg.name : '');   // official interchange: prefer it
         two.push({
           a: f, b, t: k, tName: tg ? tg.name : '', tGroup: tg, rideA, rideB,
           walk: f.bo.w.m + b.al.w.m,
           // rank by walking + roughly how much riding it costs, so silly detours sink
-          score: f.bo.w.m + b.al.w.m + 400 + 250 * (rideA + rideB),
+          score: f.bo.w.m + b.al.w.m + 400 + 250 * (rideA + rideB) - (isBbi ? 400 : 0),
         });
       }
     }
@@ -768,7 +769,7 @@
       const k = `${j.a.r.r}|${j.b.r.r}`;
       if (seenT.has(k)) continue;
       seenT.add(k); transfer.push(j);
-      if (transfer.length === 8) break;
+      if (transfer.length === 12) break;
     }
     return { direct: uniq, transfer };
   }
