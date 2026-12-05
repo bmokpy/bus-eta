@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v63';
+  const BUILD = 'v65';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -947,7 +947,7 @@
 
       let steps = '';
       if (x.kind === 'direct') {
-        steps = step(markBadge(j.r), `上車：${esc(j.bo.g.name)}`, `行 ${walkLabel(j.bo.w)}${bad ? '' : ' · ' + waitA}`)
+        steps = step(markBadge(j.r), `上車：${esc(j.bo.g.name)}${kindTag(j.r)}`, `行 ${walkLabel(j.bo.w)}${bad ? '' : ' · ' + waitA}`)
           + step(markDot, `落車：${esc(STOPS[j.r.p[j.a]][2])}`,
                  `車程約 ${x.rideA} 分鐘 · 再行 ${walkLabel(j.al.w)}`);
       } else {
@@ -956,7 +956,7 @@
         const tTitle = sameStop ? '轉車：原站上車'
           : (boardName === offName ? '轉車：附近月台' : `轉車：${esc(boardName)}`);
         const tSub = [sameStop ? '' : `行 ${walkLabel(j.tWalk)}`, waitB].filter(Boolean).join(' · ');
-        steps = step(markBadge(j.a.r), `上車：${esc(j.a.bo.g.name)}`, `行 ${walkLabel(j.a.bo.w)}${bad ? '' : ' · ' + waitA}`)
+        steps = step(markBadge(j.a.r), `上車：${esc(j.a.bo.g.name)}${kindTag(j.a.r)}`, `行 ${walkLabel(j.a.bo.w)}${bad ? '' : ' · ' + waitA}`)
           + step(markDot, `落車：${esc(offName)}`, `車程約 ${x.rideA} 分鐘`)
           + step(markBadge(j.b.r), tTitle, tSub)
           + step(markDot, `落車：${esc(STOPS[j.b.r.p[j.b.ai]][2])}`,
@@ -1321,7 +1321,7 @@
         <button class="hit" data-route="${esc(r.k)}" data-near="${esc((() => { const n = nearestOnRoute(r); return n ? n.key : ''; })())}" data-hl="${esc(r.r + '|' + r.b)}">
           <span class="co ${COC[r.co]}">${CO[r.co]}</span>
           <span class="t"><div class="n"><b>${esc(r.r)}</b>　${esc(labels(r).o)} → ${esc(labels(r).d)}</div>
-          <div class="s">${(() => { const n = nearestOnRoute(r); return n ? '最近站：' + esc(n.name) + ' · ' + fmtDist(n.d) : r.p.length + ' 個站'; })()}</div></span>
+          <div class="s">${kindTag(r)}${(() => { const n = nearestOnRoute(r); return n ? '最近站：' + esc(n.name) + ' · ' + fmtDist(n.d) : r.p.length + ' 個站'; })()}</div></span>
         </button>`).join('')}</div>` : '')
       + (() => {
         const near = nearbyMatches(term, 5);
@@ -1432,7 +1432,7 @@
       <div class="card">
         <div class="card-h"><div class="grow">
           <h2><span class="badge ${COC[r.co]}">${esc(r.r)}</span>${esc(labels(r).o)} → ${esc(labels(r).d)}</h2>
-          <div class="meta"><span id="total">${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'} · 撳站名睇到站時間</span></div>
+          <div class="meta"><span id="total">${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'}${kindTag(r)} · 撳站名睇到站時間</span></div>
         </div></div>
       </div>
       <div class="group">${r.p.map((i, n) => {
@@ -1527,7 +1527,7 @@
       if (totalEl) {
         const total = Math.round(mins[mins.length - 1]);
         const rest = hIdx >= 0 ? Math.round(mins[mins.length - 1] - mins[hIdx]) : null;
-        totalEl.innerHTML = `${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'} · 全程約 <b>${total} 分</b>`
+        totalEl.innerHTML = `${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'}${kindTag(r)} · 全程約 <b>${total} 分</b>`
           + (rest != null ? ` · 由呢站去總站約 <b>${rest} 分</b>` : '')
           + ' · 撳站名睇到站時間';
       }
@@ -1581,6 +1581,17 @@
     } catch { /* ignore */ }
     location.reload();
   }
+
+  /** Regular vs special service, from the number pattern + KMB's service_type field. */
+  function routeKind(r) {
+    const n = r.r || '';
+    if (/^N\d/i.test(n)) return { k: 'night', label: '通宵線' };
+    if (/\dR$/i.test(n) || /^R\d/i.test(n)) return { k: 'special', label: '賽馬/特別' };
+    if (/[PS]$/i.test(n)) return { k: 'peak', label: '繁忙時間' };
+    if (r.co === 'K' && r.s && String(r.s) !== '1') return { k: 'special', label: '特別班次' };
+    return { k: 'regular', label: '' };
+  }
+  const kindTag = r => { const t = routeKind(r).label; return t ? ` <span class="ktag">${esc(t)}</span>` : ''; };
 
   function route() {
     seq++;

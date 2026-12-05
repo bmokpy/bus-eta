@@ -255,3 +255,5 @@ body{
   border-radius:999px;overflow:hidden}
 .hgo{border:0;background:transparent;color:var(--ink);font:inherit;font-size:13px;padding:6px 4px 6px 11px;cursor:pointer}
 .hx{border:0;background:transparent;color:var(--ink2);font-size:15px;line-height:1;padding:6px 9px 6px 4px;cursor:pointer}
+.ktag{font-size:10.5px;font-weight:700;color:var(--warn);background:rgba(180,83,26,.10);
+  border-radius:6px;padding:1px 5px;margin-right:2px;white-space:nowrap;vertical-align:1px}
