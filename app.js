@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v47';
+  const BUILD = 'v48';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1003,6 +1003,10 @@
         </div>
         <div class="setrow"><div class="grow"><div class="setlabel">自動更新</div>
           <div class="meta">我嘅站／班次每 15 秒更新一次</div></div></div>
+        <div class="setrow"><div class="grow">
+          <div class="setlabel">頁面編號</div>
+          <div class="meta">${PAGE_IDS.map(([id, name]) => `<b>${id}</b> ${esc(name)}`).join('　·　')}</div>
+        </div></div>
         <div class="setrow setfoot">
           <div class="grow meta">版本 ${BUILD}</div>
           <button class="pill" id="reload-app">重新載入</button>
@@ -1533,6 +1537,16 @@
     };
   }
 
+  const PAGE_IDS = [
+    ['P1', '我嘅站（首頁／收藏）'],
+    ['P2', '搜尋'],
+    ['P3', '車站頁'],
+    ['P4', '路線頁（站序）'],
+    ['P5', '去邊度（地址→落車站）'],
+    ['P6', '設定'],
+  ];
+  const setPid = id => { const el = document.getElementById('pid'); if (el) el.textContent = id; };
+
   function route() {
     seq++;
     const h = location.hash || '#/saved';
@@ -1545,14 +1559,15 @@
       const [raw, qs] = m[2].split('?');
       const arg = decodeURIComponent(raw);
       const params = new URLSearchParams(qs || '');
+      setPid(m[1] === 'stop' ? 'P3' : 'P4');
       if (m[1] === 'stop') renderStop(arg, params.get('h') || '');
       else renderRoute(arg, params.get('s') || '');
       return;
     }
-    if (h.startsWith('#/search')) renderSearch();
-    else if (h.startsWith('#/settings')) renderSettings();
-    else if (h.startsWith('#/dest')) renderDest();
-    else renderSaved();
+    if (h.startsWith('#/search')) { setPid('P2'); renderSearch(); }
+    else if (h.startsWith('#/settings')) { setPid('P6'); renderSettings(); }
+    else if (h.startsWith('#/dest')) { setPid('P5'); renderDest(); }
+    else { setPid('P1'); renderSaved(); }
   }
 
   function setTab(tab) {
