@@ -134,6 +134,8 @@ body{
 .pairhit{align-items:flex-start}
 .pairhit .t .s{white-space:normal; line-height:1.45; margin-top:2px}
 .seq{color:var(--ink2); opacity:.75; font-size:11px}
+.pdist{color:var(--accent); font-weight:600}
+.dist{color:var(--ink2); font-size:11px; font-weight:500; margin-left:5px; font-variant-numeric:tabular-nums}
 .chev{flex:0 0 auto; color:var(--ink2); font-size:17px; line-height:1; margin-left:-2px}
 .hit.here{background:var(--accent-soft)}
 .hit.here .n{font-weight:700; color:var(--accent)}

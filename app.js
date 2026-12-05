@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v18';
+  const BUILD = 'v19';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -213,6 +213,11 @@
     }
     return best;
   }
+  const stopDistM = i => {
+    const s = STOPS[i];
+    if (!geo || !s[4]) return null;
+    return dist(geo, { lat: s[4], lon: s[5] });
+  };
   const fmtDist = m => m == null ? '' : m < 1000 ? Math.round(m) + ' 米' : (m / 1000).toFixed(1) + ' 公里';
 
   /** Google Maps universal link for a stop group (centroid of its platforms). */
@@ -626,7 +631,11 @@
     box.innerHTML = `<div class="sec-title">同時途經「${label}」（${hits.length} 條，顯示 ${list.length}）</div>
       <div class="group">${list.map(h => {
         const r = h.r, lb = labels(r);
-        const marks = h.pos.map((n, i) => `${esc(tokens[i])}：${esc(STOP_GROUP[r.p[n]].name)} <span class="seq">#${n + 1}</span>`).join('　');
+        const marks = h.pos.map((n, i) => {
+          const dm = stopDistM(r.p[n]);
+          return `${esc(tokens[i])}：${esc(STOP_GROUP[r.p[n]].name)} <span class="seq">#${n + 1}</span>`
+            + (dm != null ? ` <span class="pdist">· ${fmtDist(dm)}</span>` : '');
+        }).join('　');
         return `<button class="hit pairhit" data-route="${esc(r.k)}" data-here="${esc(STOP_GROUP[r.p[h.pos[0]]].key)}">
           <span class="co ${COC[r.co]}">${CO[r.co]}</span>
           <span class="t"><div class="n"><b>${esc(r.r)}</b>　${esc(lb.o)} → ${esc(lb.d)}</div>
@@ -797,7 +806,7 @@
         const on = isTripSaved(g.key, r.r, r.b);
         return `<div class="hit statichit${here && g.key === here ? ' here' : ''}">
           <span class="co num">${n + 1}</span>
-          <button class="t linkish" data-g="${esc(g.key)}"><div class="n">${esc(g.name)}</div></button>
+          <button class="t linkish" data-g="${esc(g.key)}"><div class="n">${esc(g.name)}${(() => { const dm = stopDistM(i); return dm != null ? ` <span class="dist">${fmtDist(dm)}</span>` : ''; })()}</div></button>
           <span class="dur"><span data-dur="${n}">…</span><span class="from" data-from="${n}"></span></span>
           <button class="pin ${on ? 'on' : ''}" data-trip="${esc(r.r + '|' + r.b)}" data-gk="${esc(g.key)}" data-dest="${esc(r.d || '')}" aria-label="收藏班次">★</button>
         </div>`;
