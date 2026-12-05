@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v68';
+  const BUILD = 'v69';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -565,6 +565,18 @@
     const active = (hl || (hlCtx && hlCtx.groupKey === g.key && Date.now() < hlCtx.until ? hlCtx.hl : '')) || '';
     try {
       const rows = await fetchGroup(g);
+      // Citybus omits routes that are not running, so a special route like 694S would vanish
+      // from the stop page entirely. Add every route that serves this stop, ETA or not.
+      const have = new Set(rows.map(r => r.key));
+      for (const sr of (g.routes || [])) {
+        const key = sr.r + '|' + sr.b;
+        if (have.has(key)) continue;
+        have.add(key);
+        rows.push({ key, co: g.co, route: sr.r, dir: sr.b, dest: sr.d, etas: [], rmk: '', next: Infinity, static: true });
+      }
+      rows.sort((a, b) => (a.next ?? Infinity) - (b.next ?? Infinity)
+        || a.route.localeCompare(b.route, 'en', { numeric: true })
+        || String(a.dir).localeCompare(String(b.dir)));
       groupCache.set(g.key, { t: Date.now(), rows });
       if (my !== seq) return;
       const ordered = active
