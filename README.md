@@ -115,7 +115,7 @@ header 右上齒輪 → `#/settings`，設定存 `buseta.prefs.v1`：
 - 地址搜尋：Photon（komoot/OSM），CORS 開放、免 key、支援中文
 - 揀中之後，以**目的地為中心**列出最近 6 個站，逐個用 OSRM 步行路由計**真實步行距離／時間**（唔係直線）
 - 每行有「路線」掣，直接開 Google Maps 步行路線（`dir/?api=1&travelmode=walking`）
-- 設定咗目的地之後，**路線頁頂**會出「建議喺『X』落車」卡：喺該線頭 3 個最接近目的地嘅站之中，揀步行距離最短嗰個，並 highlight 該行
+- 落車站建議只喺 **P5 去邊度**（旅程卡）；P4 路線頁唔會再出建議卡，避免重複
 
 公共伺服器（Photon、OSRM）係 fair-use，逐次查詢冇問題，唔好做批量。
 

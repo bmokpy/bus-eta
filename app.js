@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v58';
+  const BUILD = 'v59';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1036,35 +1036,6 @@
     };
   }
 
-  /** Best stop to get off this route for the saved destination (real walking route). */
-  async function suggestAlight(r) {
-    const box = document.getElementById('alight');
-    if (!box || !dest) return;
-    const cands = r.p
-      .map((st, n) => ({ st, n }))
-      .filter(x => STOPS[x.st][4])
-      .map(x => ({ ...x, d: dist({ lat: STOPS[x.st][4], lon: STOPS[x.st][5] }, { lat: dest.lat, lon: dest.lon }) }))
-      .sort((a, b) => a.d - b.d)
-      .slice(0, 3);
-    let best = null;
-    for (const c of cands) {
-      const w = await walkRoute({ lat: STOPS[c.st][4], lon: STOPS[c.st][5] }, dest).catch(() => null);
-      if (w && (!best || w.m < best.w.m)) best = { c, w };
-    }
-    if (!box.isConnected) return;
-    if (!best) { box.innerHTML = ''; return; }
-    const g = STOP_GROUP[best.c.st], from = { lat: STOPS[best.c.st][4], lon: STOPS[best.c.st][5] };
-    box.innerHTML = `<div class="card">
-      <div class="card-h"><div class="grow">
-        <h2>建議喺「${esc(g.name)}」落車</h2>
-        <div class="meta">第 ${best.c.n + 1} 站 · 行去 ${esc(dest.name)} ${walkLabel(best.w)}</div>
-      </div>
-      <a class="mapbtn" href="${gmapWalk(from, dest)}" target="_blank" rel="noopener">步行路線</a>
-      </div></div>`;
-    const row = [...$view.querySelectorAll('.statichit')].find(el => el.querySelector('[data-g]')?.dataset.g === g.key);
-    if (row) { row.classList.add('here'); }
-  }
-
   /* ---------- destination view ---------- */
   function renderDest() {
     $view.innerHTML = `
@@ -1421,7 +1392,6 @@
           <div class="meta"><span id="total">${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'} · 撳站名睇到站時間</span></div>
         </div></div>
       </div>
-      <div id="alight"></div>
       <div class="group">${r.p.map((i, n) => {
         const g = STOP_GROUP[i];
         const on = isTripSaved(g.key, r.r, r.b);
@@ -1436,7 +1406,6 @@
     const mark = $view.querySelector('.hit.here');
     if (mark) mark.scrollIntoView({ block: 'center' });
     fillDurations(r, here);
-    suggestAlight(r);
   }
 
   /* ---------- running-time estimate (first stop → each stop) ---------- */
