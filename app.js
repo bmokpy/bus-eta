@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v48';
+  const BUILD = 'v49';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1546,6 +1546,7 @@
     ['P6', '設定'],
   ];
   const setPid = id => { const el = document.getElementById('pid'); if (el) el.textContent = id; };
+  const showVer = () => { const el = document.getElementById('ver'); if (el) el.textContent = BUILD; };
 
   function route() {
     seq++;
@@ -1711,6 +1712,7 @@
       readPrefs();
       readDest();
       readSimOrigin();
+      showVer();
   window.addEventListener('unhandledrejection', e => { window.__err = String((e.reason && e.reason.stack) || e.reason); });
       readSaved();
       route();
