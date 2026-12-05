@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v55';
+  const BUILD = 'v56';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -935,19 +935,19 @@
 
       let steps = '';
       if (x.kind === 'direct') {
-        steps = step(markBadge(j.r), `上車 ${esc(j.bo.g.name)}`, `行 ${walkLabel(j.bo.w)}${bad ? '' : ' · ' + waitA}`)
-          + step(markDot, `落車 ${esc(STOPS[j.r.p[j.a]][2])}`,
+        steps = step(markBadge(j.r), `上車：${esc(j.bo.g.name)}`, `行 ${walkLabel(j.bo.w)}${bad ? '' : ' · ' + waitA}`)
+          + step(markDot, `落車：${esc(STOPS[j.r.p[j.a]][2])}`,
                  `車程約 ${x.rideA} 分鐘 · 再行 ${walkLabel(j.al.w)}`);
       } else {
         const sameStop = j.aStop === j.bStop || (j.tWalk && j.tWalk.m < 40);
         const offName = STOPS[j.aStop][2], boardName = STOPS[j.bStop][2];
-        const tTitle = sameStop ? '轉車'
-          : (boardName === offName ? '轉車 · 附近月台' : `轉車 · 上車 ${esc(boardName)}`);
-        const tSub = [sameStop ? '原站上車' : `行 ${walkLabel(j.tWalk)}`, waitB].filter(Boolean).join(' · ');
-        steps = step(markBadge(j.a.r), `上車 ${esc(j.a.bo.g.name)}`, `行 ${walkLabel(j.a.bo.w)}${bad ? '' : ' · ' + waitA}`)
-          + step(markDot, `落車 ${esc(offName)}`, `車程約 ${x.rideA} 分鐘`)
-          + step(markBadge(j.b.r), tTitle, tSub || '轉車')
-          + step(markDot, `落車 ${esc(STOPS[j.b.r.p[j.b.ai]][2])}`,
+        const tTitle = sameStop ? '轉車：原站上車'
+          : (boardName === offName ? '轉車：附近月台' : `轉車：${esc(boardName)}`);
+        const tSub = [sameStop ? '' : `行 ${walkLabel(j.tWalk)}`, waitB].filter(Boolean).join(' · ');
+        steps = step(markBadge(j.a.r), `上車：${esc(j.a.bo.g.name)}`, `行 ${walkLabel(j.a.bo.w)}${bad ? '' : ' · ' + waitA}`)
+          + step(markDot, `落車：${esc(offName)}`, `車程約 ${x.rideA} 分鐘`)
+          + step(markBadge(j.b.r), tTitle, tSub)
+          + step(markDot, `落車：${esc(STOPS[j.b.r.p[j.b.ai]][2])}`,
                  `車程約 ${x.rideB} 分鐘 · 再行 ${walkLabel(j.b.al.w)}`);
       }
 
