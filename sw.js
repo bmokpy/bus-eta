@@ -1,5 +1,5 @@
-const SHELL = 'buseta-shell-v7';
-const RUNTIME = 'buseta-runtime-v7';
+const SHELL = 'buseta-shell-v8';
+const RUNTIME = 'buseta-runtime-v8';
 const SHELL_FILES = ['./', './index.html', './app.css', './app.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './data/index.json'];
 
@@ -38,7 +38,7 @@ self.addEventListener('fetch', e => {
 
   if (req.mode === 'navigate') {
     e.respondWith((async () => {
-      try { return await fetch(req); }
+      try { return await fetch(req, { cache: 'no-store' }); }   // never serve a stale shell
       catch { return (await caches.match('./index.html')) || Response.error(); }
     })());
     return;
