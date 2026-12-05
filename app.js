@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v15';
+  const BUILD = 'v16';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -265,8 +265,30 @@
     62: '大雨', 63: '大雨', 64: '大雨', 65: '大雨', 70: '有霧', 71: '有霧', 72: '有霧', 73: '有霧', 74: '有霧',
     75: '有霧', 76: '有霧', 77: '有霧', 80: '驟雨及雷暴', 81: '驟雨及雷暴', 82: '驟雨及雷暴', 83: '驟雨及雷暴',
     84: '驟雨及雷暴', 85: '驟雨及雷暴', 90: '酷熱', 91: '寒冷', 92: '潮濕', 93: '大風' };
-  const WX_PLACE = '沙田';
+  // HKO rhrread reports by station, not by coordinates — nearest station wins
+  const WX_STATIONS = [
+    ['京士柏', 22.3119, 114.1722], ['香港天文台', 22.3022, 114.1742], ['黃竹坑', 22.2480, 114.1700],
+    ['打鼓嶺', 22.5286, 114.1567], ['流浮山', 22.4689, 113.9836], ['大埔', 22.4483, 114.1783],
+    ['沙田', 22.3860, 114.2070], ['屯門', 22.3883, 113.9667], ['將軍澳', 22.3117, 114.2603],
+    ['西貢', 22.3822, 114.2736], ['赤鱲角', 22.3092, 113.9147], ['青衣', 22.3450, 114.1067],
+    ['石崗', 22.4333, 114.0833], ['荃灣可觀', 22.3722, 114.1167], ['荃灣城門谷', 22.3833, 114.1333],
+    ['香港公園', 22.2783, 114.1617], ['筲箕灣', 22.2794, 114.2285], ['九龍城', 22.3300, 114.1900],
+    ['跑馬地', 22.2700, 114.1833], ['黃大仙', 22.3400, 114.1967], ['赤柱', 22.2167, 114.2167],
+    ['觀塘', 22.3167, 114.2167], ['深水埗', 22.3300, 114.1600], ['啟德跑道公園', 22.3050, 114.2130],
+    ['元朗公園', 22.4428, 114.0247], ['大美督', 22.4667, 114.2333],
+  ];
   let wxCache = null;
+
+  /** Nearest HKO station to the user (falls back to 沙田 when location is unknown). */
+  function wxPlace() {
+    if (!geo) return '沙田';
+    let best = null;
+    for (const [name, lat, lon] of WX_STATIONS) {
+      const d = dist(geo, { lat, lon });
+      if (!best || d < best.d) best = { name, d };
+    }
+    return best ? best.name : '沙田';
+  }
 
   async function loadWeather() {
     const el = document.getElementById('wx');
@@ -285,12 +307,14 @@
 
   function paintWeather(el, d) {
     if (!d || !d.temperature) { el.hidden = true; return; }
-    const pick = arr => (arr || []).find(x => x.place === WX_PLACE) || (arr || [])[0] || {};
-    const t = pick(d.temperature.data), h = pick(d.humidity.data);
+    const want = wxPlace();
+    const temps = d.temperature.data || [];
+    const t = temps.find(x => x.place === want) || temps[0] || {};
+    const h = (d.humidity.data || [])[0] || {};
     const code = d.icon && d.icon[0];
     const warn = (d.warningMessage || []).filter(Boolean)[0] || '';
-    el.innerHTML = `<span class="wxi">${WX_ICON[code] || '🌡'}</span>`
-      + `<b>${esc(t.place || WX_PLACE)} ${t.value != null ? t.value + '°C' : '—'}</b>`
+    el.innerHTML = `<span class="wxi">${WX_ICON[code] || '☁'}</span>`
+      + `<b>${esc(t.place || want)} ${t.value != null ? t.value + '°C' : '—'}</b>`
       + `<span>${WX_DESC[code] || ''}${h.value != null ? ' · 濕度 ' + h.value + '%' : ''}</span>`
       + (warn ? `<span class="warnchip">⚠ ${esc(warn)}</span>` : '');
     el.title = '香港天文台 ' + (d.updateTime || '');
@@ -521,7 +545,7 @@
     $view.innerHTML = `
       <div class="backline"><button id="back">‹ 返回</button><span class="t">設定</span></div>
       <div class="card">
-        ${row('weather', '顯示天氣', '頂部顯示香港天文台即時氣溫（沙田站）')}
+        ${row('weather', '顯示天氣', '頂部顯示香港天文台即時氣溫，跟隨你目前位置最近嘅氣象站')}
         ${row('groupDirs', '同一路線合併', '同一路線嘅唔同方向／站合併成一組')}
       </div>
       <div class="card">
@@ -698,6 +722,7 @@
     navigator.geolocation.getCurrentPosition(p => {
       clearTimeout(fallback);
       geo = { lat: p.coords.latitude, lon: p.coords.longitude };
+      loadWeather();
       const q = document.getElementById('q');
       if (q && q.value.trim()) { runSearch(q.value.trim()); return; }
       const scored = GROUPS.map(g => [groupDist(g), g]).filter(([d]) => d != null);
@@ -942,7 +967,7 @@
   });
 
   $refresh.onclick = async () => {
-    $refresh.classList.add('spin');
+    $refresh.querySelector('.spin-target')?.classList.add('spin');
     try {
       const h = location.hash || '#/saved';
       const m = h.match(/^#\/stop\/(.+)$/);
@@ -950,7 +975,7 @@
       if (m) await loadGroupRows(GROUP_BY_KEY.get(decodeURIComponent(m[1])));
       else if (!h.startsWith('#/search')) await refreshAll();
       else runSearch(document.getElementById('q').value.trim());
-    } finally { setTimeout(() => $refresh.classList.remove('spin'), 500); }
+    } finally { setTimeout(() => $refresh.querySelector('.spin-target')?.classList.remove('spin'), 700); }
   };
 
   /* ---------- lifecycle ---------- */
@@ -994,6 +1019,12 @@
       readPrefs();
       readSaved();
       route();
+      if (prefs.weather && !geo && navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(p => {
+          geo = { lat: p.coords.latitude, lon: p.coords.longitude };
+          loadWeather();
+        }, () => {}, { timeout: 6000, maximumAge: 600000 });
+      }
       loadWeather();
       autotick();
     } catch {
