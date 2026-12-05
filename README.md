@@ -1,4 +1,4 @@
-# 巴士到站 · Bus ETA PWA
+# 巴士到 by BM · Bus ETA PWA
 
 香港巴士實時到站時間，九巴（KMB）+ 城巴（Citybus）。純靜態 PWA，無 build step、無後端、無 key。
 
@@ -68,6 +68,16 @@ python3 -m http.server 8731
   頁首同時顯示「由呢站去總站約 X 分」。highlight 之前嘅站唔顯示（因為已經過咗）
 
 已釘班次同站點每 15 秒自動更新一次。
+
+## 設定頁
+
+header 右上齒輪 → `#/settings`，設定存 `buseta.prefs.v1`：
+
+- **顯示天氣**：header 下顯示香港天文台即時氣溫／濕度／警告（沙田站，CORS 開放，10 分鐘 cache）
+- **同一路線合併**：同一路線嘅唔同方向／站合併成一組
+- 版本號 + 一鍵「重新載入」（清 service worker + cache）
+
+`?geo=22.4246,114.2316` 可以直接將位置釘死（測試或分享固定位置用）。
 
 ## 搜尋排序
 

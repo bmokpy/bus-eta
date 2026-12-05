@@ -12,18 +12,19 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v14';
+  const BUILD = 'v15';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
   let STOPS = [], ROUTES = [], ROUTE_BY_KEY = new Map(), STOP_ROUTES = [];
   let GROUPS = [], GROUP_BY_KEY = new Map(), STOP_GROUP = [];
   let saved = [], geo = null, timer = null, seq = 0;
-  let prefs = { groupDirs: true };
+  const PREF_DEFAULTS = { groupDirs: true, weather: true };
+  let prefs = { ...PREF_DEFAULTS };
 
   function readPrefs() {
-    try { prefs = Object.assign({ groupDirs: true }, JSON.parse(localStorage.getItem(PREF_KEY) || '{}')); }
-    catch { prefs = { groupDirs: true }; }
+    try { prefs = Object.assign({ ...PREF_DEFAULTS }, JSON.parse(localStorage.getItem(PREF_KEY) || '{}')); }
+    catch { prefs = { ...PREF_DEFAULTS }; }
   }
   const writePrefs = () => localStorage.setItem(PREF_KEY, JSON.stringify(prefs));
 
@@ -234,12 +235,66 @@
     ? { o: r.d || '', d: r.o || '' }
     : { o: r.o || '', d: r.d || '' };
 
+  /** Closest stop of a route to the user, if location is known. */
+  function nearestOnRoute(r) {
+    if (!geo) return null;
+    let best = null;
+    for (const i of r.p) {
+      const s = STOPS[i];
+      if (!s[4]) continue;
+      const d = dist(geo, { lat: s[4], lon: s[5] });
+      if (!best || d < best.d) best = { d, name: STOP_GROUP[i].name };
+    }
+    return best;
+  }
+
   const routeSummary = g => {
     const seen = new Set();
     for (const r of g.routes) seen.add(r.r);
     return [...seen].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).slice(0, 4).join(' · ')
       + (seen.size > 4 ? ` +${seen.size - 4}` : '');
   };
+
+  /* ---------- weather (HKO, CORS-open) ---------- */
+  const WX_URL = 'https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=rhrread&lang=tc';
+  // BMP dingbats instead of emoji: they render in every font stack (iOS shows them as glyphs too)
+  const WX_ICON = { 50: '☀', 51: '☀', 52: '☁', 53: '☁', 54: '☂', 60: '☂', 61: '☂', 62: '☂', 63: '☂', 64: '☂', 65: '☂',
+    70: '☁', 71: '☁', 72: '☁', 73: '☁', 74: '☁', 75: '☁', 76: '☁', 77: '☁',
+    80: '⚡', 81: '⚡', 82: '⚡', 83: '⚡', 84: '⚡', 85: '⚡', 90: '☀', 91: '❄', 92: '☂', 93: '≋' };
+  const WX_DESC = { 50: '天晴', 51: '間有陽光', 52: '多雲', 53: '多雲', 54: '有幾陣雨', 60: '有雨', 61: '有雨',
+    62: '大雨', 63: '大雨', 64: '大雨', 65: '大雨', 70: '有霧', 71: '有霧', 72: '有霧', 73: '有霧', 74: '有霧',
+    75: '有霧', 76: '有霧', 77: '有霧', 80: '驟雨及雷暴', 81: '驟雨及雷暴', 82: '驟雨及雷暴', 83: '驟雨及雷暴',
+    84: '驟雨及雷暴', 85: '驟雨及雷暴', 90: '酷熱', 91: '寒冷', 92: '潮濕', 93: '大風' };
+  const WX_PLACE = '沙田';
+  let wxCache = null;
+
+  async function loadWeather() {
+    const el = document.getElementById('wx');
+    if (!el) return;
+    if (!prefs.weather) { el.hidden = true; return; }
+    el.hidden = false;
+    if (wxCache && Date.now() - wxCache.t < 600000) { paintWeather(el, wxCache.d); return; }
+    try {
+      const d = await getJson(WX_URL);
+      wxCache = { t: Date.now(), d };
+      paintWeather(el, d);
+    } catch {
+      el.innerHTML = '<span class="wxi">🌡</span><span>天氣暫無資料</span>';
+    }
+  }
+
+  function paintWeather(el, d) {
+    if (!d || !d.temperature) { el.hidden = true; return; }
+    const pick = arr => (arr || []).find(x => x.place === WX_PLACE) || (arr || [])[0] || {};
+    const t = pick(d.temperature.data), h = pick(d.humidity.data);
+    const code = d.icon && d.icon[0];
+    const warn = (d.warningMessage || []).filter(Boolean)[0] || '';
+    el.innerHTML = `<span class="wxi">${WX_ICON[code] || '🌡'}</span>`
+      + `<b>${esc(t.place || WX_PLACE)} ${t.value != null ? t.value + '°C' : '—'}</b>`
+      + `<span>${WX_DESC[code] || ''}${h.value != null ? ' · 濕度 ' + h.value + '%' : ''}</span>`
+      + (warn ? `<span class="warnchip">⚠ ${esc(warn)}</span>` : '');
+    el.title = '香港天文台 ' + (d.updateTime || '');
+  }
 
   /* ---------- home ---------- */
   function renderSaved() {
@@ -274,21 +329,7 @@
       </div>`;
     }).join('');
 
-    $view.innerHTML = tripHtml + stopHtml + `
-      <div class="card setcard">
-        <div class="setrow">
-          <div class="grow">
-            <div class="setlabel">同一路線合併</div>
-            <div class="meta">同一路線嘅唔同方向／站合併成一組</div>
-          </div>
-          <button class="switch${prefs.groupDirs ? ' on' : ''}" id="sw-group" role="switch" aria-checked="${prefs.groupDirs}"><i></i></button>
-        </div>
-        <div class="setrow setfoot">
-          <div class="grow meta">版本 ${BUILD}</div>
-          <button class="pill" id="reload-app">重新載入</button>
-        </div>
-      </div>
-      <div class="updated" id="stamp"></div>`;
+    $view.innerHTML = tripHtml + stopHtml + '<div class="updated" id="stamp"></div>';
     refreshAll();
   }
 
@@ -471,6 +512,29 @@
     stamp();
   }
 
+  /* ---------- settings ---------- */
+  function renderSettings() {
+    const row = (key, label, note) => `<div class="setrow">
+        <div class="grow"><div class="setlabel">${label}</div><div class="meta">${note}</div></div>
+        <button class="switch${prefs[key] ? ' on' : ''}" data-toggle="${key}" role="switch" aria-checked="${!!prefs[key]}"><i></i></button>
+      </div>`;
+    $view.innerHTML = `
+      <div class="backline"><button id="back">‹ 返回</button><span class="t">設定</span></div>
+      <div class="card">
+        ${row('weather', '顯示天氣', '頂部顯示香港天文台即時氣溫（沙田站）')}
+        ${row('groupDirs', '同一路線合併', '同一路線嘅唔同方向／站合併成一組')}
+      </div>
+      <div class="card">
+        <div class="setrow"><div class="grow"><div class="setlabel">自動更新</div>
+          <div class="meta">我嘅站／班次每 15 秒更新一次</div></div></div>
+        <div class="setrow setfoot">
+          <div class="grow meta">版本 ${BUILD}</div>
+          <button class="pill" id="reload-app">重新載入</button>
+        </div>
+      </div>`;
+    document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/saved'));
+  }
+
   /* ---------- search ---------- */
   function renderSearch() {
     $view.innerHTML = `
@@ -603,7 +667,7 @@
         <button class="hit" data-route="${esc(r.k)}">
           <span class="co ${COC[r.co]}">${CO[r.co]}</span>
           <span class="t"><div class="n"><b>${esc(r.r)}</b>　${esc(labels(r).o)} → ${esc(labels(r).d)}</div>
-          <div class="s">${r.p.length} 個站</div></span>
+          <div class="s">${(() => { const n = nearestOnRoute(r); return n ? '最近站：' + esc(n.name) + ' · ' + fmtDist(n.d) : r.p.length + ' 個站'; })()}</div></span>
         </button>`).join('')}</div>` : '')
       + (groups.length ? `<div class="sec-title">車站</div><div class="group">${groups.map(g => {
         const d = groupDist(g);
@@ -781,6 +845,7 @@
     const m = h.match(/^#\/(stop|route)\/(.+)$/);
     if (h.startsWith('#/search')) setTab('search');
     else if (h.startsWith('#/saved')) setTab('saved');
+    else if (h.startsWith('#/settings')) setTab(null);
     if (m) {
       const [raw, qs] = m[2].split('?s=');
       const arg = decodeURIComponent(raw);
@@ -789,6 +854,7 @@
       return;
     }
     if (h.startsWith('#/search')) renderSearch();
+    else if (h.startsWith('#/settings')) renderSettings();
     else renderSaved();
   }
 
@@ -824,10 +890,14 @@
       return;
     }
 
-    if (e.target.closest('#sw-group')) {
-      prefs.groupDirs = !prefs.groupDirs;
+    const sw = e.target.closest('[data-toggle]');
+    if (sw) {
+      const key = sw.dataset.toggle;
+      prefs[key] = !prefs[key];
       writePrefs();
-      renderSaved();
+      sw.classList.toggle('on', !!prefs[key]);
+      sw.setAttribute('aria-checked', String(!!prefs[key]));
+      if (key === 'weather') loadWeather();
       return;
     }
 
@@ -908,6 +978,15 @@
         .then(r => r.update()).catch(() => {});
     }
 
+    // ?geo=22.4246,114.2316 pins a location (handy for testing / sharing a fixed spot)
+    try {
+      const g = new URLSearchParams(location.search).get('geo');
+      if (g) {
+        const [lat, lon] = g.split(',').map(Number);
+        if (isFinite(lat) && isFinite(lon)) geo = { lat, lon };
+      }
+    } catch { /* ignore */ }
+
     $view.innerHTML = '<div class="empty">載入路線資料…</div>';
     try {
       await loadDb();
@@ -915,6 +994,7 @@
       readPrefs();
       readSaved();
       route();
+      loadWeather();
       autotick();
     } catch {
       $view.innerHTML = '<div class="empty"><b>載入失敗</b>請連上網絡再開一次。</div>';
