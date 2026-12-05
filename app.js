@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v21';
+  const BUILD = 'v22';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -129,10 +129,18 @@
   async function getJson(url) {
     const hit = jsonCache.get(url);
     if (hit && Date.now() - hit.t < 8000) return hit.d;
-    const r = await fetch(url, { cache: 'no-store' });
-    const d = await r.json();
-    jsonCache.set(url, { t: Date.now(), d });
-    return d;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const r = await fetch(url, { cache: 'no-store' });
+        if (!r.ok) throw new Error('http ' + r.status);
+        const d = await r.json();
+        jsonCache.set(url, { t: Date.now(), d });
+        return d;
+      } catch (e) {
+        if (attempt >= 1) throw e;                 // one retry: transient 429s happen
+        await new Promise(res => setTimeout(res, 350));
+      }
+    }
   }
 
   /** All departures from a stop group: [{co,route,dir,dest,etas:[{eta,rmk,src}]}] */
