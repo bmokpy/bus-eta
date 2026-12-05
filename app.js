@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v31';
+  const BUILD = 'v32';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -755,8 +755,9 @@
         if (rideA <= 0 || rideB <= 0) continue;
         const tg = STOP_GROUP[f.r.p[f.n]];
         const isBbi = /轉車站/.test(tg ? tg.name : '');   // official interchange: prefer it
+        const aStop = f.r.p[f.n], bStop = b.r.p[b.n];
         two.push({
-          a: f, b, t: k, tName: tg ? tg.name : '', tGroup: tg, rideA, rideB,
+          a: f, b, t: k, tName: tg ? tg.name : '', tGroup: tg, rideA, rideB, aStop, bStop,
           walk: f.bo.w.m + b.al.w.m,
           // rank by walking + roughly how much riding it costs, so silly detours sink
           score: f.bo.w.m + b.al.w.m + 400 + 250 * (rideA + rideB) - (isBbi ? 400 : 0),
@@ -769,9 +770,25 @@
       const k = `${j.a.r.r}|${j.b.r.r}`;
       if (seenT.has(k)) continue;
       seenT.add(k); transfer.push(j);
-      if (transfer.length === 12) break;
+      if (transfer.length === 14) break;
     }
-    return { direct: uniq, transfer };
+
+    /* how far you actually walk between the two platforms at the interchange —
+       same stop = 0, close by = straight line, otherwise ask the walking router */
+    const pt = i => ({ lat: STOPS[i][4], lon: STOPS[i][5] });
+    await mapLimit(transfer, 3, async j => {
+      const A = pt(j.aStop), B = pt(j.bStop);
+      if (!A.lat || !B.lat) { j.tWalk = null; return j; }
+      const straight = dist(A, B);
+      if (j.aStop === j.bStop) j.tWalk = { m: 0, s: 0 };
+      else if (straight < 120) j.tWalk = { m: straight * 1.15, s: straight * 1.15 / 1.25, est: true };
+      else j.tWalk = await walkRoute(A, B);
+      return j;
+    });
+    const kept = transfer.filter(j => !j.tWalk || j.tWalk.m <= 600);   // >600 m isn't really one interchange
+    kept.forEach(j => { j.score += (j.tWalk ? j.tWalk.m * 1.5 : 0); });
+    kept.sort((x, y) => x.score - y.score);
+    return { direct: uniq, transfer: kept.slice(0, 8) };
   }
 
   /** Is this route actually running right now? (a real ETA within 3 h at this stop) */
@@ -838,7 +855,7 @@
     const rowTransfer = (j, bad) => `
         <button class="hit journey${bad ? ' off' : ''}" data-rk="${esc(j.b.r.k)}" data-st="${j.b.r.p[j.b.ai]}">
           <span class="t">
-            <div class="n"><span class="badge ${COC[j.a.r.co]}">${esc(j.a.r.r)}</span> → ${esc(j.tName)} → <span class="badge ${COC[j.b.r.co]}">${esc(j.b.r.r)}</span>${bad ? ' <span class="offtag">而家冇班次</span>' : ''}</div>
+            <div class="n"><span class="badge ${COC[j.a.r.co]}">${esc(j.a.r.r)}</span> → ${esc(j.tName)}${j.tWalk && j.tWalk.m >= 40 ? ` <span class="dist">行 ${fmtDist(j.tWalk.m)}</span>` : ''} → <span class="badge ${COC[j.b.r.co]}">${esc(j.b.r.r)}</span>${bad ? ' <span class="offtag">而家冇班次</span>' : ''}</div>
             <div class="s">上車 ${esc(j.a.bo.g.name)} 行 ${walkLabel(j.a.bo.w)} · 坐 ${j.rideA} 個站轉 ${esc(j.tName)} · 再坐 ${j.rideB} 個站 · 落車 ${esc(j.b.al.g.name)} 行 ${walkLabel(j.b.al.w)}</div>
           </span>
         </button>`;
