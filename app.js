@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v56';
+  const BUILD = 'v58';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -221,6 +221,18 @@
     }
     return best;
   }
+  const GEOP = 'buseta.geo.v1';
+  function readGeo() {
+    try {
+      const g = JSON.parse(localStorage.getItem(GEOP) || 'null');
+      if (g && isFinite(g.lat) && isFinite(g.lon) && Date.now() - (g.t || 0) < 864e5) geo = { lat: g.lat, lon: g.lon };
+    } catch { /* ignore */ }
+  }
+  function saveGeo() {
+    if (!geo) return;
+    try { localStorage.setItem(GEOP, JSON.stringify({ lat: geo.lat, lon: geo.lon, t: Date.now() })); } catch { /* ignore */ }
+  }
+
   /** One-shot position request; resolves null on refusal/timeout. */
   function getPosition(opts) {
     return new Promise(resolve => {
@@ -1165,13 +1177,11 @@
     $view.innerHTML = `
       <div class="searchbox">
         <input id="q" type="search" placeholder="路線號 / 站名 / 兩地（例：屯門 美孚）" autocapitalize="characters" autocomplete="off" enterkeyhint="search">
-        <button class="pill" id="near">附近</button>
         <button class="pill" id="addr">地址</button>
       </div>
       <div id="results"></div>`;
     const q = document.getElementById('q');
     q.oninput = () => runSearch(q.value.trim());
-    document.getElementById('near').onclick = () => { q.value = ''; runSearch(''); };
     document.getElementById('addr').onclick = () => { location.hash = '#/dest'; };
     runSearch('');
     setTimeout(() => q.focus(), 60);
@@ -1389,6 +1399,7 @@
     navigator.geolocation.getCurrentPosition(p => {
       clearTimeout(fallback);
       geo = { lat: p.coords.latitude, lon: p.coords.longitude };
+      saveGeo();
       loadWeather();
       if (idle()) renderNearbyList(12);
       else { const q = document.getElementById('q'); runSearch(q.value.trim()); }
@@ -1676,7 +1687,7 @@
       else if (!h.startsWith('#/search')) await refreshAll();
       else {
         const pos = await getPosition();
-        if (pos) { geo = pos; loadWeather(); }
+        if (pos) { geo = pos; saveGeo(); loadWeather(); }
         const q = document.getElementById('q');
         if (q && q.value.trim()) runSearch(q.value.trim()); else nearby();
       }
@@ -1712,7 +1723,7 @@
       const g = new URLSearchParams(location.search).get('geo');
       if (g) {
         const [lat, lon] = g.split(',').map(Number);
-        if (isFinite(lat) && isFinite(lon)) geo = { lat, lon };
+        if (isFinite(lat) && isFinite(lon)) { geo = { lat, lon }; saveGeo(); }
       }
     } catch { /* ignore */ }
 
@@ -1723,6 +1734,7 @@
       readPrefs();
       readDest();
       readSimOrigin();
+      readGeo();
       showVer();
       healStaleShell();
   window.addEventListener('unhandledrejection', e => { window.__err = String((e.reason && e.reason.stack) || e.reason); });
