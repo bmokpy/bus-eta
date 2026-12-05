@@ -12,14 +12,14 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v65';
+  const BUILD = 'v66';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
   let STOPS = [], ROUTES = [], ROUTE_BY_KEY = new Map(), STOP_ROUTES = [];
   let GROUPS = [], GROUP_BY_KEY = new Map(), STOP_GROUP = [];
   let saved = [], geo = null, timer = null, seq = 0;
-  const PREF_DEFAULTS = { groupDirs: true, weather: true, swapTrip: true };
+  const PREF_DEFAULTS = { groupDirs: true, weather: true, swapTrip: true, showFare: true };
   let prefs = { ...PREF_DEFAULTS };
 
   function readPrefs() {
@@ -620,6 +620,29 @@
       .sort((a, b) => (inHK(b) ? 1 : 0) - (inHK(a) ? 1 : 0));
   }
 
+  const KMB_FARE = 'https://search.kmb.hk/KMBWebSite/Function/FunctionRequest.ashx?action=getstops';
+  const FARE_KEY = 'buseta.fare.v1';
+
+  const readFareCache = () => { try { return JSON.parse(localStorage.getItem(FARE_KEY) || '{}'); } catch { return {}; } };
+  const writeFareCache = o => { try { localStorage.setItem(FARE_KEY, JSON.stringify(o)); } catch { /* quota */ } };
+
+  /** Section fares for one KMB route-direction, aligned to r.p; null when unknown. */
+  async function fareFor(r) {
+    if (!prefs.showFare || !r || r.co !== 'K') return null;
+    const cache = readFareCache();
+    const hit = cache[r.k];
+    if (hit && Date.now() - hit.t < 7 * 864e5) return hit.f;
+    try {
+      const bound = r.b === 'O' ? 1 : 2;
+      const url = `${KMB_FARE}&route=${encodeURIComponent(r.r)}&bound=${bound}&serviceType=${encodeURIComponent(r.s || '1')}`;
+      const j = await getJson(url);
+      const fare = window.Fare;
+      const fares = fare && fare.alignToStops(fare.parseRoute(j), r.p);
+      if (fares) { cache[r.k] = { t: Date.now(), f: fares }; writeFareCache(cache); }
+      return fares || null;
+    } catch { return null; }
+  }
+
   const VALHALLA = 'https://valhalla1.openstreetmap.de/route';
   const r5 = x => Math.round(x * 1e5) / 1e5;
   const walkCache = new Map();
@@ -966,7 +989,12 @@
       const rk = x.kind === 'direct' ? j.r.k : j.b.r.k;
       const st = x.kind === 'direct' ? j.r.p[j.a] : j.b.r.p[j.b.ai];
       const chips = bad ? '' : `<span class="chips"><i>行 ${x.walkTotal}</i><i>等 ${x.waitTotal}</i><i>車 ${x.rideTotal}</i></span>`;
-      return `<button class="jcard${bad ? ' off' : ''}" data-rk="${esc(rk)}" data-st="${st}">
+      const fareA = x.kind === 'direct' ? j.a : j.a.bi;
+      const fareB = x.kind === 'direct' ? '' : j.b.n;
+      const routeA = x.kind === 'direct' ? j.r.k : j.a.r.k;
+      const routeB = x.kind === 'direct' ? '' : j.b.r.k;
+      return `<button class="jcard${bad ? ' off' : ''}" data-rk="${esc(rk)}" data-st="${st}"
+        data-fare-a="${fareA}" data-fare-b="${fareB}" data-route-a="${esc(routeA)}" data-route-b="${esc(routeB)}">
         <div class="jhead">
           <span class="jbig">${x.total}<em>分鐘</em></span>
           ${chips || '<span class="offtag">而家冇班次</span>'}
@@ -984,6 +1012,19 @@
     slot.innerHTML = html;
     slot.querySelectorAll('[data-rk]').forEach(btn => btn.onclick = () => {
       location.hash = `#/route/${encodeURIComponent(btn.dataset.rk)}?s=${encodeURIComponent(STOP_GROUP[+btn.dataset.st].key)}`;
+    });
+
+    // fares arrive later; add them to the header chips
+    if (prefs.showFare) slot.querySelectorAll('.jcard').forEach(async card => {
+      const ra = ROUTE_BY_KEY.get(card.dataset.routeA);
+      const rb = card.dataset.routeB ? ROUTE_BY_KEY.get(card.dataset.routeB) : null;
+      const [fa, fb] = await Promise.all([ra ? fareFor(ra) : null, rb ? fareFor(rb) : null]);
+      const f1 = fa ? fa[+card.dataset.fareA] : null;
+      const f2 = fb && card.dataset.fareB !== '' ? fb[+card.dataset.fareB] : null;
+      const total = window.Fare.journeyFare([f1, f2]);
+      const head = card.querySelector('.jhead');
+      if (!total || !head || head.querySelector('.farechip')) return;
+      head.insertAdjacentHTML('beforeend', `<span class="chips farechip"><i>${window.Fare.fmtFare(total)}</i></span>`);
     });
   }
 
@@ -1006,6 +1047,7 @@
         ${row('weather', '顯示天氣', '頂部顯示香港天文台即時氣溫，跟隨你目前位置最近嘅氣象站')}
         ${row('groupDirs', '同一路線合併', '同一路線嘅唔同方向／站合併成一組')}
         ${row('swapTrip', '站名排前', '我嘅班次入面，站名做主行、目的地做副行（熄咗就相反）')}
+        ${row('showFare', '顯示車費', '路線頁同旅程卡顯示九巴分段車費（成人八達通上車票價）')}
       </div>
       <div class="card">
         <div class="setrow">
@@ -1433,6 +1475,7 @@
         <div class="card-h"><div class="grow">
           <h2><span class="badge ${COC[r.co]}">${esc(r.r)}</span>${esc(labels(r).o)} → ${esc(labels(r).d)}</h2>
           <div class="meta"><span id="total">${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'}${kindTag(r)} · 撳站名睇到站時間</span></div>
+          <div class="meta" id="fareline"></div>
         </div></div>
       </div>
       <div class="group">${r.p.map((i, n) => {
@@ -1442,6 +1485,7 @@
           <span class="co num">${n + 1}</span>
           <button class="t linkish" data-g="${esc(g.key)}"><div class="n">${esc(g.name)}${n === nearIdx ? ' <span class="nearest">最近</span>' : ''}${(() => { const dm = stopDistM(i); return dm != null ? ` <span class="dist">${fmtDist(dm)}</span>` : ''; })()}</div></button>
           <span class="dur"><span data-dur="${n}">…</span><span class="from" data-from="${n}"></span></span>
+          <span class="fare" data-fare-i="${n}"></span>
           <button class="pin ${on ? 'on' : ''}" data-trip="${esc(r.r + '|' + r.b)}" data-gk="${esc(g.key)}" data-dest="${esc(r.d || '')}" aria-label="收藏班次">★</button>
         </div>`;
       }).join('')}</div>`;
@@ -1449,6 +1493,15 @@
     const mark = $view.querySelector('.hit.here');
     if (mark) mark.scrollIntoView({ block: 'center' });
     fillDurations(r, here);
+    fareFor(r).then(fares => {
+      if (!fares) return;
+      const first = fares.find(f => f > 0);
+      const line = document.getElementById('fareline');
+      if (line && first) line.textContent = `全程 ${window.Fare.fmtFare(first)} · 成人八達通，喺呢個方向總站上車`;
+      $view.querySelectorAll('[data-fare-i]').forEach(el => {
+        el.textContent = window.Fare.fmtFare(fares[+el.dataset.fareI]);
+      });
+    });
   }
 
   /* ---------- running-time estimate (first stop → each stop) ---------- */
@@ -1656,6 +1709,7 @@
       sw.classList.toggle('on', !!prefs[key]);
       sw.setAttribute('aria-checked', String(!!prefs[key]));
       if (key === 'weather') loadWeather();
+      if (key === 'showFare') route();
       return;
     }
 

@@ -68,9 +68,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--sleep', type=float, default=0.45)
+    ap.add_argument('--shard', type=str, default='', help='i/n — sample only every nth slice')
     args = ap.parse_args()
 
     rows = routes_to_sample()
+    if args.shard:
+        i, n = args.shard.split('/')
+        rows = [r for k, r in enumerate(rows) if k % int(n) == int(i)]
     if args.limit:
         rows = rows[:args.limit]
 
@@ -91,11 +95,13 @@ def main():
             print(f'  {i}/{len(rows)} … {len(running)} running', flush=True)
         time.sleep(args.sleep)
 
-    out = {'ts': now.isoformat(timespec='seconds'), 'sampled': len(rows),
+    out = {'ts': now.isoformat(timespec='seconds'), 'shard': args.shard,
+           'sampled': len(rows),
            'failed': failed, 'running': running}
-    (outdir / f'{now:%H}.json').write_text(json.dumps(out, ensure_ascii=False, indent=1))
+    name = f'{now:%H}' + ('' if not args.shard else '-s' + args.shard.split('/')[0]) + '.json'
+    (outdir / name).write_text(json.dumps(out, ensure_ascii=False, indent=1))
     print(f'{now:%Y-%m-%d %H:%M} HKT · sampled {len(rows)} · running {len(running)} · failed {failed}')
-    print(outdir / f'{now:%H}.json')
+    print(outdir / name)
 
 
 if __name__ == '__main__':

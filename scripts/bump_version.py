@@ -24,6 +24,7 @@ html = re.sub(r'<meta name="app-build" content="v\d+">',
               f'<meta name="app-build" content="{tag}">', html, count=1)
 html = re.sub(r'app\.css\?v=\d+', f'app.css?v={ver}', html)
 html = re.sub(r'app\.js\?v=\d+', f'app.js?v={ver}', html)
+html = re.sub(r'lib/fare\.js\?v=\d+', f'lib/fare.js?v={ver}', html)
 (root / 'index.html').write_text(html)
 
 sw = (root / 'sw.js').read_text()

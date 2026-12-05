@@ -1,0 +1,7 @@
+{"data":{"basicInfo":{"Overnight":"N","Racecourse":"N","Airport":"N","Special":"N"},
+"routeStops":[
+{"Seq":"0","CName":"良景邨總站 (TM936)","AirFare":"10.80000000"},
+{"Seq":"1","CName":"兆邦苑 (TM382)","AirFare":"10.80000000"},
+{"Seq":"15","CName":"國瑞路公園 (KW397)","AirFare":"5.80000000"},
+{"Seq":"16","CName":"葵俊苑 (KW455)","AirFare":"5.80000000"},
+{"Seq":"999","CName":"葵芳站巴士總站 (KW908)","AirFare":"0.00000000"}]}}
