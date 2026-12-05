@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v33';
+  const BUILD = 'v39';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -131,7 +131,7 @@
     if (hit && Date.now() - hit.t < 8000) return hit.d;
     for (let attempt = 0; ; attempt++) {
       try {
-        const r = await fetch(url, { cache: 'no-store' });
+        const r = await fetchTimed(url, { cache: 'no-store' }, 6000);
         if (!r.ok) throw new Error('http ' + r.status);
         const d = await r.json();
         jsonCache.set(url, { t: Date.now(), d });
@@ -802,21 +802,42 @@
     return { direct: uniq, transfer: kept.slice(0, 8) };
   }
 
-  /** Is this route actually running right now? (a real ETA within 3 h at this stop) */
-  async function liveNow(g, routeNo) {
-    try {
-      const rows = await fetchGroup(g);
-      const r = rows.find(x => x.route === routeNo);
-      if (!r) return false;
-      return (r.etas || []).some(e => e.eta && (new Date(e.eta) - Date.now()) < 3 * 3600e3);
-    } catch { return null; }   // network trouble: don't hide anything
+  /** Next bus for a route at a stop: { ok:true, wait } | { ok:false } | { ok:null } when unknown */
+  const rowsCache = new Map();   // stop group → departures, 60 s TTL: one fetch serves every route at that stop
+  async function rowsFor(g) {
+    const hit = rowsCache.get(g.key);
+    if (hit && Date.now() - hit.t < 60000) return hit.rows;
+    let rows = [];
+    try { rows = await fetchGroup(g); } catch { rows = []; }
+    rowsCache.set(g.key, { t: Date.now(), rows });
+    return rows;
   }
+
+  /** Next bus for a route at a stop: { ok:true, wait } | { ok:false } | { ok:null } when unknown */
+  async function nextBus(g, routeNo) {
+    if (!g) return { ok: null };
+    const rows = await rowsFor(g);
+    if (!rows.length) return { ok: null };
+    const r = rows.find(x => x.route === routeNo);
+    if (!r) return { ok: false };
+    const waits = (r.etas || [])
+      .filter(e => e.eta)
+      .map(e => (new Date(e.eta) - Date.now()) / 60000)
+      .filter(m => m > -0.5)
+      .sort((a, b) => a - b);
+    return waits.length ? { ok: true, wait: Math.max(0, Math.round(waits[0])) } : { ok: false };
+  }
+
+  const MINS_PER_STOP = 1.5;              // rough in-town average, only for ranking/estimate
+  const rideMin = stops => Math.max(2, Math.round(stops * MINS_PER_STOP));
+  const walkMin = w => (w ? Math.max(1, Math.round(w.m / 72)) : 0);
 
   async function renderJourneys(slot, destPt, originPt, originLabel) {
     const origin = originPt || geo;
     if (!slot) return;
     if (!origin) { slot.innerHTML = '<div class="empty">開定位先計到由你位置出發嘅路線。</div>'; return; }
     slot.innerHTML = '<div class="empty">計緊由你位置點去…</div>';
+
     let plan = { direct: [], transfer: [] };
     try {
       plan = await Promise.race([
@@ -825,7 +846,6 @@
       ]);
     } catch { plan = { direct: [], transfer: [] }; }
     if (!slot.isConnected) return;
-
     const items = [
       ...plan.direct.map(j => ({ kind: 'direct', j })),
       ...plan.transfer.map(j => ({ kind: 'transfer', j })),
@@ -835,52 +855,77 @@
       return;
     }
 
-    // check the first (and for transfers, the second) bus is actually running now
-    slot.innerHTML = '<div class="empty">查緊邊啲路線而家開緊…</div>';
-    const judged = await mapLimit(items, 2, async it => {
+    slot.innerHTML = '<div class="empty">查緊班次同計時間…</div>';
+    const judge = async it => {
       const j = it.j;
-      let live;
-      if (it.kind === 'direct') live = await liveNow(j.bo.g, j.r.r);
+      let a, b = null;
+      if (it.kind === 'direct') a = await nextBus(j.bo.g, j.r.r);
       else {
-        const a = await liveNow(j.a.bo.g, j.a.r.r);
-        if (a === false) live = false;
-        else {
-          const b = await liveNow(j.tGroup, j.b.r.r);
-          live = (a === null || b === null) ? null : b;
-        }
+        a = await nextBus(j.a.bo.g, j.a.r.r);
+        if (a.ok !== false) b = await nextBus(j.tGroup || STOP_GROUP[j.bStop], j.b.r.r);
       }
-      return { ...it, live };
+      return { ...it, a, b };
+    };
+    let res;
+    try {
+      res = await Promise.race([
+        mapLimit(items, 3, judge),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 12000)),
+      ]);
+    } catch { res = items.map(it => ({ ...it, a: { ok: null }, b: null })); }
+    const judged = res.map(x => {
+      const j = x.j, a = x.a || { ok: null }, b = x.b;
+      const live = a.ok === false || (b && b.ok === false) ? false : (a.ok === null || (b && b.ok === null) ? null : true);
+      const rideA = x.kind === 'direct' ? rideMin(j.ride) : rideMin(j.rideA);
+      const rideB = x.kind === 'direct' ? 0 : rideMin(j.rideB);
+      const wIn = x.kind === 'direct' ? j.bo.w : j.a.bo.w;
+      const wOut = x.kind === 'direct' ? j.al.w : j.b.al.w;
+      const total = walkMin(wIn) + (a.wait ?? 5) + rideA
+        + (x.kind === 'direct' ? 0 : walkMin(j.tWalk) + ((b && b.wait) ?? 5) + rideB)
+        + walkMin(wOut);
+      return { ...x, live, a, b, rideA, rideB, total };
     });
     if (!slot.isConnected) return;
 
-    const on = judged.filter(x => x.live !== false);
-    const off = judged.filter(x => x.live === false);
+    const on = judged.filter(x => x.live !== false).sort((x, y) => x.total - y.total);
+    const off = judged.filter(x => x.live === false).sort((x, y) => x.total - y.total);
 
-    const rowDirect = (j, bad) => `
-        <button class="hit journey${bad ? ' off' : ''}" data-rk="${esc(j.r.k)}" data-st="${j.r.p[j.a]}">
-          <span class="badge ${COC[j.r.co]}">${esc(j.r.r)}</span>
-          <span class="t">
-            <div class="n">上車 ${esc(j.bo.g.name)} <span class="dist">行 ${walkLabel(j.bo.w)}</span>${bad ? ' <span class="offtag">而家冇班次</span>' : ''}</div>
-            <div class="s">落車 ${esc(j.al.g.name)} <span class="dist">行 ${walkLabel(j.al.w)}</span> · 坐 ${j.ride} 個站 · 往 ${esc(j.r.d)}</div>
-          </span>
-        </button>`;
-    const rowTransfer = (j, bad) => `
-        <button class="hit journey${bad ? ' off' : ''}" data-rk="${esc(j.b.r.k)}" data-st="${j.b.r.p[j.b.ai]}">
-          <span class="t">
-            <div class="n"><span class="badge ${COC[j.a.r.co]}">${esc(j.a.r.r)}</span> → ${esc(j.tName)}${j.tWalk && j.tWalk.m >= 40 ? ` <span class="dist">行 ${fmtDist(j.tWalk.m)}</span>` : ''} → <span class="badge ${COC[j.b.r.co]}">${esc(j.b.r.r)}</span>${bad ? ' <span class="offtag">而家冇班次</span>' : ''}</div>
-            <div class="s">上車 ${esc(j.a.bo.g.name)} 行 ${walkLabel(j.a.bo.w)} · 坐 ${j.rideA} 個站轉 ${esc(j.tName)} · 再坐 ${j.rideB} 個站 · 落車 ${esc(j.b.al.g.name)} 行 ${walkLabel(j.b.al.w)}</div>
-          </span>
-        </button>`;
+    const badge = r => `<span class="badge ${COC[r.co]}">${esc(r.r)}</span>`;
+    // two rows per leg: where you get on, then where you get off
+    const legRows = (r, from, to, walkTo, waitMin, rideM, walkAfter, bad) => `
+      <div class="jleg">${badge(r)}<div class="jt">
+        <div class="n">上車 ${esc(from)}${bad ? ' <span class="offtag">而家冇班次</span>' : ''}</div>
+        <div class="s">${walkTo ? `行 ${walkLabel(walkTo)} · ` : ''}${bad ? '冇班次' : (waitMin == null ? '班次未知' : `下班 ${waitMin} 分`)}</div>
+      </div></div>
+      <div class="jleg"><span class="jdot"></span><div class="jt">
+        <div class="n">落車 ${esc(to)}</div>
+        <div class="s">車程約 ${rideM} 分${walkAfter ? ` · 再行 ${walkLabel(walkAfter)}` : ''}</div>
+      </div></div>`;
+
+    const row = (x, bad) => {
+      const j = x.j;
+      const legs = x.kind === 'direct'
+        ? legRows(j.r, j.bo.g.name, j.al.g.name, j.bo.w, x.a.wait, x.rideA, j.al.w, bad)
+        : legRows(j.a.r, j.a.bo.g.name, j.tName, j.a.bo.w, x.a.wait, x.rideA, null, bad)
+          + `<div class="jtransfer">轉車 · ${esc(j.tName)}${j.tWalk && j.tWalk.m >= 40 ? ` · 行 ${fmtDist(j.tWalk.m)}` : ''}</div>`
+          + legRows(j.b.r, j.tName, j.b.al.g.name, null, (x.b || {}).wait, x.rideB, j.b.al.w, bad);
+      const rk = x.kind === 'direct' ? j.r.k : j.b.r.k;
+      const st = x.kind === 'direct' ? j.r.p[j.a] : j.b.r.p[j.b.ai];
+      const totalTxt = bad
+        ? `全程約 ${x.total} 分鐘（未計班次）`
+        : `全程約 ${x.total} 分鐘${x.a.wait == null ? '（班次未確認）' : ''}`;
+      return `<button class="jcard${bad ? ' off' : ''}" data-rk="${esc(rk)}" data-st="${st}">
+        ${legs}
+        <div class="jtotal">${totalTxt}</div>
+      </button>`;
+    };
 
     let html = '';
     const onDirect = on.filter(x => x.kind === 'direct'), onTr = on.filter(x => x.kind === 'transfer');
-    const fromLabel = originLabel ? `由${esc(originLabel)}（模擬）去` : '由你位置去';
-    if (onDirect.length) html += `<div class="sec-title">${fromLabel}（一程車）</div><div class="group">${onDirect.map(x => rowDirect(x.j)).join('')}</div>`;
-    if (onTr.length) html += `<div class="sec-title">要轉一次車</div><div class="group">${onTr.map(x => rowTransfer(x.j)).join('')}</div>`;
+    if (onDirect.length) html += `<div class="sec-title">一程車</div>${onDirect.map(x => row(x)).join('')}`;
+    if (onTr.length) html += `<div class="sec-title">轉一次車</div>${onTr.map(x => row(x)).join('')}`;
     if (!on.length) html += '<div class="empty">而家冇一條全程都開緊嘅方案，下面係時段限定嘅選擇。</div>';
-    if (off.length) {
-      html += `<div class="sec-title">而家冇班次（時段限定，唔好用）</div><div class="group">${off.map(x => x.kind === 'direct' ? rowDirect(x.j, true) : rowTransfer(x.j, true)).join('')}</div>`;
-    }
+    if (off.length) html += `<div class="sec-title">而家冇班次（時段限定，唔好用）</div>${off.map(x => row(x, true)).join('')}`;
     slot.innerHTML = html;
     slot.querySelectorAll('[data-rk]').forEach(btn => btn.onclick = () => {
       location.hash = `#/route/${encodeURIComponent(btn.dataset.rk)}?s=${encodeURIComponent(STOP_GROUP[+btn.dataset.st].key)}`;
@@ -1606,6 +1651,7 @@
       readPrefs();
       readDest();
       readSimOrigin();
+  window.addEventListener('unhandledrejection', e => { window.__err = String((e.reason && e.reason.stack) || e.reason); });
       readSaved();
       route();
       if (prefs.weather && !geo && navigator.geolocation) {
