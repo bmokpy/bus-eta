@@ -1,5 +1,5 @@
-const SHELL = 'buseta-shell-v6';
-const RUNTIME = 'buseta-runtime-v6';
+const SHELL = 'buseta-shell-v7';
+const RUNTIME = 'buseta-runtime-v7';
 const SHELL_FILES = ['./', './index.html', './app.css', './app.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './data/index.json'];
 
@@ -18,13 +18,16 @@ self.addEventListener('activate', e => {
 async function netFirst(req) {
   const cache = await caches.open(RUNTIME);
   try {
-    const res = await fetch(req);
-    if (res && res.ok) cache.put(req, res.clone());
+    // build a clean CORS request: replaying the page's `cache: no-store` Request can fail
+    const res = await fetch(new Request(req.url, { mode: 'cors', credentials: 'omit', cache: 'no-store' }));
+    if (res && res.ok) {
+      try { await cache.put(new Request(req.url), res.clone()); } catch { /* quota / opaque */ }
+    }
     return res;
   } catch {
-    // offline: replay the last response so the bus times at least show, banner flags it
-    return (await cache.match(req))
-      || new Response('{"data":[]}', { headers: { 'Content-Type': 'application/json' } });
+    const hit = await cache.match(req.url);
+    // offline: replay the last response so the bus times at least show
+    return hit || new Response('{"data":[]}', { headers: { 'Content-Type': 'application/json' } });
   }
 }
 
