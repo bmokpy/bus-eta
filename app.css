@@ -166,7 +166,7 @@ body{
   padding:0 14px; font-size:14px; white-space:nowrap; cursor:pointer;
 }
 .pill:active{transform:scale(.97)}
-.sec-title{font-size:12.5px; font-weight:700; color:var(--ink2); letter-spacing:.6px; margin:16px 4px 8px}
+.sec-title{font-size:12.5px; font-weight:700; color:var(--ink2); letter-spacing:.6px; margin:18px 0 8px}
 .hit{
   display:flex; align-items:center; gap:10px; width:100%; text-align:left;
   padding:12px 14px; background:var(--card); border:0; border-bottom:1px solid var(--line);
@@ -223,17 +223,17 @@ body{
   border-radius:var(--radius);padding:0;margin:0 0 10px;font:inherit;color:inherit;
   box-shadow:var(--shadow);overflow:hidden}
 .jcard.off{opacity:.6}
-.jhead{display:flex;align-items:baseline;gap:10px;padding:9px 12px;background:var(--accent-soft);
+.jhead{display:flex;align-items:baseline;gap:10px;padding:10px 14px;background:var(--accent-soft);
   border-bottom:1px solid var(--line)}
 .jbig{font-size:23px;font-weight:800;letter-spacing:-.02em;color:var(--accent);line-height:1.1}
 .jbig em{font-size:12px;font-weight:600;font-style:normal;margin-left:3px;color:var(--ink2)}
 .chips{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
 .chips i{font-style:normal;font-size:11.5px;font-weight:600;color:var(--ink2);background:var(--card);
   border:1px solid var(--line);border-radius:999px;padding:2px 8px;white-space:nowrap}
-.jsteps{position:relative;padding:8px 12px 10px 56px}
-.jsteps::before{content:'';position:absolute;left:31px;top:16px;bottom:18px;width:2px;background:var(--line);border-radius:2px}
-.jstep{position:relative;padding:5px 0}
-.jmark{position:absolute;left:-56px;top:3px;width:44px;display:flex;justify-content:center;align-items:center}
+.jsteps{position:relative;padding:10px 14px 12px 58px}
+.jsteps::before{content:'';position:absolute;left:32px;top:18px;bottom:20px;width:2px;background:var(--line);border-radius:2px}
+.jstep{position:relative;padding:4px 0}
+.jmark{position:absolute;left:-46px;top:2px;width:38px;display:flex;justify-content:center;align-items:center}
 .jmark .badge{min-width:38px;text-align:center}
 .jmark .dot{width:11px;height:11px;border-radius:50%;background:var(--card);border:2px solid var(--accent);display:block}
 .jbody{min-width:0}
@@ -243,3 +243,6 @@ body{
   border:1px solid var(--line);background:var(--card);border-radius:9px;padding:7px 9px;align-self:center}
 .pid.ver{color:var(--ink2);background:transparent;border-style:dashed;font-weight:600;font-size:11.5px}
 .pid.ver:empty{display:none}
+.notice{font-size:13px;line-height:1.45;color:var(--ink2);background:var(--card);border:1px solid var(--line);
+  border-radius:12px;padding:10px 12px;margin:10px 0 0}
+.jcard.off .jhead{background:var(--bg)}

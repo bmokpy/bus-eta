@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v50';
+  const BUILD = 'v52';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -601,7 +601,7 @@
       const p = f.properties || {};
       const [lon, lat] = f.geometry.coordinates;
       const main = [p.name, p.street, p.housenumber].filter(Boolean).join(' ');
-      const detail = [p.district, p.city, p.state].filter(Boolean).join(' · ');
+      const detail = [...new Set([p.district, p.city, p.state].filter(Boolean))].join(' · ');
       return { name: main || detail, detail, lat, lon };
     }).filter(x => isFinite(x.lat) && isFinite(x.lon))
       // keep Hong Kong hits first: same names exist across the border (沙田 in 深圳 etc.)
@@ -839,8 +839,8 @@
   async function renderJourneys(slot, destPt, originPt, originLabel) {
     const origin = originPt || geo;
     if (!slot) return;
-    if (!origin) { slot.innerHTML = '<div class="empty">開定位先計到由你位置出發嘅路線。</div>'; return; }
-    slot.innerHTML = '<div class="empty">計緊由你位置點去…</div>';
+    if (!origin) { slot.innerHTML = '<div class="notice">開定位先計到由你位置出發嘅路線。</div>'; return; }
+    slot.innerHTML = '<div class="notice">計緊由你位置點去…</div>';
 
     let plan = { direct: [], transfer: [] };
     try {
@@ -855,11 +855,11 @@
       ...plan.transfer.map(j => ({ kind: 'transfer', j })),
     ];
     if (!items.length) {
-      slot.innerHTML = '<div class="empty">附近 1.5 公里內冇直達或一轉車嘅路線，試下用「附近」睇有咩車搭。</div>';
+      slot.innerHTML = '<div class="notice">附近 1.5 公里內冇直達或一轉車嘅路線，試下用「附近」睇有咩車搭。</div>';
       return;
     }
 
-    slot.innerHTML = '<div class="empty">查緊班次同計時間…</div>';
+    slot.innerHTML = '<div class="notice">查緊班次同計時間…</div>';
     const judge = async it => {
       const j = it.j;
       let a, b = null;
@@ -967,7 +967,7 @@
     const onDirect = on.filter(x => x.kind === 'direct'), onTr = on.filter(x => x.kind === 'transfer');
     if (onDirect.length) html += `<div class="sec-title">一程車</div>${onDirect.map(x => row(x)).join('')}`;
     if (onTr.length) html += `<div class="sec-title">轉一次車</div>${onTr.map(x => row(x)).join('')}`;
-    if (!on.length) html += '<div class="empty">而家冇一條全程都開緊嘅方案，下面係時段限定嘅選擇。</div>';
+    if (!on.length) html += '<div class="notice">而家冇一條全程都開緊嘅方案，下面係時段限定嘅選擇。</div>';
     if (off.length) html += `<div class="sec-title">而家冇班次（時段限定，唔好用）</div>${off.map(x => row(x, true)).join('')}`;
     slot.innerHTML = html;
     slot.querySelectorAll('[data-rk]').forEach(btn => btn.onclick = () => {
@@ -1075,8 +1075,7 @@
     };
 
     const paintWalk = async chosen => {
-      out.innerHTML = simBar() + `<div class="sec-title">${esc(chosen.name)}</div>
-        <div class="card"><div class="setrow"><div class="grow">
+      out.innerHTML = simBar() + `<div class="card"><div class="setrow"><div class="grow">
           <div class="setlabel">${esc(chosen.name)}</div>
           <div class="meta">${esc(chosen.detail || '')} · ${chosen.lat.toFixed(5)}, ${chosen.lon.toFixed(5)}</div>
         </div><button class="pill" id="cleardest">清除</button></div></div>
