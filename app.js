@@ -12,14 +12,14 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v16';
+  const BUILD = 'v17';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
   let STOPS = [], ROUTES = [], ROUTE_BY_KEY = new Map(), STOP_ROUTES = [];
   let GROUPS = [], GROUP_BY_KEY = new Map(), STOP_GROUP = [];
   let saved = [], geo = null, timer = null, seq = 0;
-  const PREF_DEFAULTS = { groupDirs: true, weather: true };
+  const PREF_DEFAULTS = { groupDirs: true, weather: true, swapTrip: true };
   let prefs = { ...PREF_DEFAULTS };
 
   function readPrefs() {
@@ -361,7 +361,7 @@
     const g = GROUP_BY_KEY.get(t.k);
     return `<li class="row triplink" data-tr="${n}">
       <span class="badge ${COC[g.co]}">${esc(t.r)}</span>
-      <span class="dest">往 ${esc(t.dest || g.name)}<div class="sub">${esc(g.name)}</div></span>
+      <span class="dest">${prefs.swapTrip ? esc(g.name) : '往 ' + esc(t.dest || g.name)}<div class="sub">${prefs.swapTrip ? '往 ' + esc(t.dest || g.name) : esc(g.name)}</div></span>
       <span class="etas">…</span>
       <button class="pin on" data-untrip="${n}" aria-label="移除">★</button>
     </li>`;
@@ -371,7 +371,7 @@
     const g = GROUP_BY_KEY.get(t.k);
     return `<li class="row triplink dirrow" data-tr="${n}">
       <span class="arrow">${t.d === 'O' ? '→' : '←'}</span>
-      <span class="dest">${esc(t.dest || '')}<div class="sub">${esc(g.name)}</div></span>
+      <span class="dest">${prefs.swapTrip ? esc(g.name) : esc(t.dest || '')}<div class="sub">${prefs.swapTrip ? esc(t.dest || '') : esc(g.name)}</div></span>
       <span class="etas">…</span>
       <button class="pin on" data-untrip="${n}" aria-label="移除">★</button>
     </li>`;
@@ -440,9 +440,10 @@
           li.querySelector('.etas').innerHTML = r ? chips(r) : '<span class="eta none">—</span>';
           const destEl = li.querySelector('.dest'), sub = li.querySelector('.sub');
           const grouped = li.classList.contains('dirrow');
+          const destText = grouped ? dest : '往 ' + dest;
           if (sub) {
-            destEl.childNodes[0].textContent = (grouped ? '' : '往 ') + dest;
-            sub.textContent = g.name;
+            destEl.childNodes[0].textContent = prefs.swapTrip ? g.name : destText;
+            sub.textContent = prefs.swapTrip ? destText : g.name;
           } else {
             destEl.textContent = dest;
           }
@@ -547,6 +548,7 @@
       <div class="card">
         ${row('weather', '顯示天氣', '頂部顯示香港天文台即時氣溫，跟隨你目前位置最近嘅氣象站')}
         ${row('groupDirs', '同一路線合併', '同一路線嘅唔同方向／站合併成一組')}
+        ${row('swapTrip', '站名排前', '我嘅班次入面，站名做主行、目的地做副行（熄咗就相反）')}
       </div>
       <div class="card">
         <div class="setrow"><div class="grow"><div class="setlabel">自動更新</div>
