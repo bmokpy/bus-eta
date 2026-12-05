@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v60';
+  const BUILD = 'v61';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1144,16 +1144,51 @@
   }
 
   /* ---------- search ---------- */
+  const HIST_KEY = 'buseta.hist.v1';
+  const readHist = () => { try { return JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); } catch { return []; } };
+  function pushHist(term) {
+    const t = (term || '').trim();
+    if (t.length < 1) return;
+    const h = readHist().filter(x => x !== t);
+    h.unshift(t);
+    try { localStorage.setItem(HIST_KEY, JSON.stringify(h.slice(0, 8))); } catch { /* ignore */ }
+  }
+  function dropHist(term) {
+    try { localStorage.setItem(HIST_KEY, JSON.stringify(readHist().filter(x => x !== term))); } catch { /* ignore */ }
+  }
+  function renderHist() {
+    const box = document.getElementById('hist');
+    if (!box) return;
+    const h = readHist();
+    if (!h.length) { box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    box.innerHTML = h.map(t => `<span class="hchip"><button class="hgo" data-h="${esc(t)}">${esc(t)}</button><button class="hx" data-x="${esc(t)}" aria-label="刪除">×</button></span>`).join('');
+    box.querySelectorAll('.hgo').forEach(b => b.onclick = () => {
+      const q = document.getElementById('q');
+      q.value = b.dataset.h;
+      runSearch(b.dataset.h);
+      q.focus();
+    });
+    box.querySelectorAll('.hx').forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      dropHist(b.dataset.x);
+      renderHist();
+    });
+  }
+
   function renderSearch() {
     $view.innerHTML = `
       <div class="searchbox">
         <input id="q" type="search" placeholder="路線號 / 站名 / 兩地（例：屯門 美孚）" autocapitalize="characters" autocomplete="off" enterkeyhint="search">
         <button class="pill" id="addr">地址</button>
       </div>
+      <div class="hist" id="hist" hidden></div>
       <div id="results"></div>`;
     const q = document.getElementById('q');
     q.oninput = () => runSearch(q.value.trim());
+    q.onkeydown = e => { if (e.key === 'Enter') { pushHist(q.value); renderHist(); } };
     document.getElementById('addr').onclick = () => { location.hash = '#/dest'; };
+    renderHist();
     runSearch('');
     setTimeout(() => q.focus(), 60);
   }
@@ -1329,14 +1364,16 @@
   }
 
   function wireHits(box) {
+    const remember = () => { const q = document.getElementById('q'); if (q) { pushHist(q.value); renderHist(); } };
     box.querySelectorAll('[data-route]').forEach(b => b.onclick = () => {
+      remember();
       if (b.dataset.near) {   // show arrivals at your closest stop, not the whole stop list
         location.hash = '#/stop/' + encodeURIComponent(b.dataset.near) + (b.dataset.hl ? '?h=' + encodeURIComponent(b.dataset.hl) : '');
         return;
       }
       location.hash = '#/route/' + encodeURIComponent(b.dataset.route);
     });
-    box.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { location.hash = '#/stop/' + encodeURIComponent(b.dataset.g); });
+    box.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { remember(); location.hash = '#/stop/' + encodeURIComponent(b.dataset.g); });
   }
 
   function renderNearbyList(limit) {

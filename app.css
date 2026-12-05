@@ -249,3 +249,9 @@ body{
 .card-h h2 .badge{vertical-align:middle;margin-right:8px;font-size:15px;min-width:46px}
 .nearest{font-size:10.5px;font-weight:700;color:var(--accent);background:var(--accent-soft);
   border-radius:6px;padding:1px 5px;vertical-align:1px;white-space:nowrap}
+.hist{display:flex;gap:6px;overflow-x:auto;padding:2px 0 4px;-webkit-overflow-scrolling:touch}
+.hist::-webkit-scrollbar{display:none}
+.hchip{display:inline-flex;align-items:center;flex:0 0 auto;background:var(--card);border:1px solid var(--line);
+  border-radius:999px;overflow:hidden}
+.hgo{border:0;background:transparent;color:var(--ink);font:inherit;font-size:13px;padding:6px 4px 6px 11px;cursor:pointer}
+.hx{border:0;background:transparent;color:var(--ink2);font-size:15px;line-height:1;padding:6px 9px 6px 4px;cursor:pointer}
