@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v67';
+  const BUILD = 'v68';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -531,6 +531,7 @@
   function renderStop(key, hl) {
     const g = GROUP_BY_KEY.get(key);
     if (!g) { location.hash = '#/search'; return; }
+    hlCtx = hl ? { groupKey: key, hl, until: Date.now() + HL_MS } : null;
     const d = groupDist(g);
     $view.innerHTML = `
       <div class="backline"><button id="back">‹ 返回</button><span class="t">${esc(CO[g.co])}</span></div>
@@ -555,16 +556,23 @@
     loadGroupRows(g, hl);
   }
 
+  const HL_MS = 20000;            // keep the searched route highlighted this long
+  let hlCtx = null;               // { groupKey, hl, until } — survives the 15 s auto-refresh
+
   async function loadGroupRows(g, hl) {
     const my = ++seq, ul = document.getElementById('srows');
     if (!ul) return;
+    const active = (hl || (hlCtx && hlCtx.groupKey === g.key && Date.now() < hlCtx.until ? hlCtx.hl : '')) || '';
     try {
       const rows = await fetchGroup(g);
       groupCache.set(g.key, { t: Date.now(), rows });
       if (my !== seq) return;
-      ul.innerHTML = rows.map(r => {
+      const ordered = active
+        ? rows.slice().sort((a, b) => Number(b.route + '|' + b.dir === active) - Number(a.route + '|' + a.dir === active))
+        : rows;
+      ul.innerHTML = ordered.map(r => {
         const on = isTripSaved(g.key, r.route, r.dir);
-        const isHl = hl && hl === r.route + '|' + r.dir;
+        const isHl = active && active === r.route + '|' + r.dir;
         return `<li class="row rowlink${isHl ? ' hl' : ''}" data-route="${esc(routeKeyFor(g, r.route, r.dir))}" data-hl="${esc(r.route + '|' + r.dir)}">
           <span class="badge ${COC[r.co]}">${esc(r.route)}</span>
           <span class="dest">${esc(r.dest || '')}<div class="sub">${esc(CO[r.co])}${r.rmk ? ' · ' + esc(r.rmk) : ''}</div></span>
@@ -577,9 +585,15 @@
       ul.innerHTML = '<li class="row"><span class="dest warn">未能取得資料，請檢查網絡</span></li>';
     }
     stamp();
-    if (hl) {
+    if (active) {
       const row = ul.querySelector('.row.hl');
       if (row) setTimeout(() => row.scrollIntoView({ block: 'center' }), 60);
+      const left = hlCtx && hlCtx.groupKey === g.key ? Math.max(0, hlCtx.until - Date.now()) : HL_MS;
+      clearTimeout(loadGroupRows._t);
+      loadGroupRows._t = setTimeout(() => {
+        const el = document.querySelector('#srows .row.hl');
+        if (el) el.classList.remove('hl');          // CSS transition fades it back
+      }, left);
     }
   }
 
