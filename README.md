@@ -119,7 +119,15 @@ header 右上齒輪 → `#/settings`，設定存 `buseta.prefs.v1`：
 
 公共伺服器（Photon、OSRM）係 fair-use，逐次查詢冇問題，唔好做批量。
 
-## 版本號同步（改版時要記住）
+## 版本號同步
+
+每次改版跑 `python3 scripts/bump_version.py 64`（換數字），佢會一次過更新：
+`app.js` 嘅 BUILD、`index.html` 嘅 `app-build` meta、`app.css?v=` / `app.js?v=` 快取參數、`sw.js` 嘅 cache 名。
+咁 GitHub Pages 嘅 10 分鐘 HTTP 快取同舊 SW 都唔會留住舊檔。
+
+（手改都得，但四處要一致。）
+
+## 版本號同步（舊筆記）
 
 `app.js` 嘅 `const BUILD` 同 `index.html` 嘅 `<meta name="app-build">` 要一齊改。
 
