@@ -246,3 +246,6 @@ body{
 .notice{font-size:13px;line-height:1.45;color:var(--ink2);background:var(--card);border:1px solid var(--line);
   border-radius:12px;padding:10px 12px;margin:10px 0 0}
 .jcard.off .jhead{background:var(--bg)}
+.card-h h2 .badge{vertical-align:middle;margin-right:8px;font-size:15px;min-width:46px}
+.nearest{font-size:10.5px;font-weight:700;color:var(--accent);background:var(--accent-soft);
+  border-radius:6px;padding:1px 5px;vertical-align:1px;white-space:nowrap}

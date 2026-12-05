@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v59';
+  const BUILD = 'v60';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1384,11 +1384,17 @@
   function renderRoute(key, here) {
     const r = ROUTE_BY_KEY.get(key);
     if (!r) { location.hash = '#/search'; return; }
+    const nearIdx = (() => {
+      if (!geo) return -1;
+      let best = -1, bd = Infinity;
+      r.p.forEach((i, n) => { const d = stopDistM(i); if (d != null && d < bd) { bd = d; best = n; } });
+      return best;
+    })();
     $view.innerHTML = `
       <div class="backline"><button id="back">‹ 返回</button><span class="t">${esc(CO[r.co])} ${esc(r.r)}</span></div>
       <div class="card">
         <div class="card-h"><div class="grow">
-          <h2>${esc(r.r)}　${esc(labels(r).o)} → ${esc(labels(r).d)}</h2>
+          <h2><span class="badge ${COC[r.co]}">${esc(r.r)}</span>${esc(labels(r).o)} → ${esc(labels(r).d)}</h2>
           <div class="meta"><span id="total">${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'} · 撳站名睇到站時間</span></div>
         </div></div>
       </div>
@@ -1397,7 +1403,7 @@
         const on = isTripSaved(g.key, r.r, r.b);
         return `<div class="hit statichit${here && g.key === here ? ' here' : ''}">
           <span class="co num">${n + 1}</span>
-          <button class="t linkish" data-g="${esc(g.key)}"><div class="n">${esc(g.name)}${(() => { const dm = stopDistM(i); return dm != null ? ` <span class="dist">${fmtDist(dm)}</span>` : ''; })()}</div></button>
+          <button class="t linkish" data-g="${esc(g.key)}"><div class="n">${esc(g.name)}${n === nearIdx ? ' <span class="nearest">最近</span>' : ''}${(() => { const dm = stopDistM(i); return dm != null ? ` <span class="dist">${fmtDist(dm)}</span>` : ''; })()}</div></button>
           <span class="dur"><span data-dur="${n}">…</span><span class="from" data-from="${n}"></span></span>
           <button class="pin ${on ? 'on' : ''}" data-trip="${esc(r.r + '|' + r.b)}" data-gk="${esc(g.key)}" data-dest="${esc(r.d || '')}" aria-label="收藏班次">★</button>
         </div>`;
