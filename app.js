@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v22';
+  const BUILD = 'v23';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -560,7 +560,8 @@
           <button class="pin ${on ? 'on' : ''}" data-trip="${esc(r.route + '|' + r.dir)}" data-gk="${esc(g.key)}" data-dest="${esc(r.dest || '')}" aria-label="收藏班次">★</button>
         </li>`;
       }).join('') || '<li class="row"><span class="dest muted">暫無班次資料</span></li>';
-    } catch {
+    } catch (e) {
+      window.__busErr = String((e && e.stack) || e);
       ul.innerHTML = '<li class="row"><span class="dest warn">未能取得資料，請檢查網絡</span></li>';
     }
     stamp();
@@ -954,6 +955,18 @@
   }
 
   /* ---------- router ---------- */
+  /** '#/stop/<key>?h=<route|dir>' → {kind, key, params} — keys must never swallow the query. */
+  function parseHash() {
+    const h = location.hash || '#/saved';
+    const m = h.match(/^#\/(stop|route)\/([^?]+)(?:\?(.*))?$/);
+    return {
+      hash: h,
+      kind: m ? m[1] : '',
+      key: m ? decodeURIComponent(m[2]) : '',
+      params: new URLSearchParams(m && m[3] ? m[3] : ''),
+    };
+  }
+
   function route() {
     seq++;
     const h = location.hash || '#/saved';
@@ -1061,9 +1074,10 @@
     $refresh.querySelector('.spin-target')?.classList.add('spin');
     try {
       const h = location.hash || '#/saved';
-      const m = h.match(/^#\/stop\/(.+)$/);
+      const { kind, key } = parseHash();
       groupCache.clear(); jsonCache.clear();
-      if (m) await loadGroupRows(GROUP_BY_KEY.get(decodeURIComponent(m[1])));
+      if (kind === 'stop') { const g = GROUP_BY_KEY.get(key); if (g) await loadGroupRows(g); }
+      else if (kind === 'route') { durCache.clear(); route(); }
       else if (!h.startsWith('#/search')) await refreshAll();
       else {
         const pos = await getPosition();
@@ -1081,10 +1095,9 @@
     clearInterval(timer);
     timer = setInterval(() => {
       if (document.hidden) return;
-      const h = location.hash || '#/saved';
-      const m = h.match(/^#\/stop\/(.+)$/);
-      if (m) loadGroupRows(GROUP_BY_KEY.get(decodeURIComponent(m[1])));
-      else if (!h.startsWith('#/search')) { groupCache.clear(); refreshAll(); }
+      const { kind, key } = parseHash();
+      if (kind === 'stop') { const g = GROUP_BY_KEY.get(key); if (g) loadGroupRows(g); }
+      else if (!(location.hash || '').startsWith('#/search')) { groupCache.clear(); refreshAll(); }
     }, REFRESH_MS);
   }
 
