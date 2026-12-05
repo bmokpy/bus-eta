@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v23';
+  const BUILD = 'v24';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -571,6 +571,41 @@
     }
   }
 
+  /* ---------- destination: address → walking distance ---------- */
+  const PHOTON = 'https://photon.komoot.io/api/';
+  const OSRM_FOOT = 'https://routing.openstreetmap.de/routed-foot/route/v1/foot/';
+  let dest = null;
+
+  function readDest() {
+    try { dest = JSON.parse(localStorage.getItem('buseta.dest.v1') || 'null'); } catch { dest = null; }
+    if (dest && !(isFinite(dest.lat) && isFinite(dest.lon))) dest = null;
+  }
+  const writeDest = () => localStorage.setItem('buseta.dest.v1', JSON.stringify(dest));
+
+  async function geocode(q) {
+    const near = geo ? `&lat=${geo.lat}&lon=${geo.lon}` : '&lat=22.32&lon=114.17';
+    const j = await getJson(`${PHOTON}?q=${encodeURIComponent(q)}&limit=6&lang=default${near}`);
+    return (j.features || []).map(f => {
+      const p = f.properties || {};
+      const [lon, lat] = f.geometry.coordinates;
+      const main = [p.name, p.street, p.housenumber].filter(Boolean).join(' ');
+      const detail = [p.district, p.city, p.state].filter(Boolean).join(' · ');
+      return { name: main || detail, detail, lat, lon };
+    }).filter(x => isFinite(x.lat) && isFinite(x.lon));
+  }
+
+  async function walkRoute(a, b) {
+    const u = `${OSRM_FOOT}${a.lon},${a.lat};${b.lon},${b.lat}?overview=false`;
+    const j = await getJson(u);
+    const r = j && j.routes && j.routes[0];
+    return r ? { m: r.distance, s: r.duration } : null;
+  }
+
+  const gmapWalk = (a, b) =>
+    `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lon}&destination=${b.lat},${b.lon}&travelmode=walking`;
+
+  const walkLabel = w => w ? `${fmtDist(w.m)} / 約 ${Math.round(w.s / 60)} 分鐘` : '—';
+
   /* ---------- settings ---------- */
   function renderSettings() {
     const row = (key, label, note) => `<div class="setrow">
@@ -585,6 +620,11 @@
         ${row('swapTrip', '站名排前', '我嘅班次入面，站名做主行、目的地做副行（熄咗就相反）')}
       </div>
       <div class="card">
+        <div class="setrow">
+          <div class="grow"><div class="setlabel">目的地</div>
+            <div class="meta">${dest ? esc(dest.name) + ' · 用嚟計落車站同步行距離' : '未設定 —— 撳「去邊度」搜尋地址'}</div></div>
+          <a class="pill" href="#/dest">${dest ? '更改' : '設定'}</a>
+        </div>
         <div class="setrow"><div class="grow"><div class="setlabel">自動更新</div>
           <div class="meta">我嘅站／班次每 15 秒更新一次</div></div></div>
         <div class="setrow setfoot">
@@ -595,17 +635,128 @@
     document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/saved'));
   }
 
+  /** Best stop to get off this route for the saved destination (real walking route). */
+  async function suggestAlight(r) {
+    const box = document.getElementById('alight');
+    if (!box || !dest) return;
+    const cands = r.p
+      .map((st, n) => ({ st, n }))
+      .filter(x => STOPS[x.st][4])
+      .map(x => ({ ...x, d: dist({ lat: STOPS[x.st][4], lon: STOPS[x.st][5] }, { lat: dest.lat, lon: dest.lon }) }))
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 3);
+    let best = null;
+    for (const c of cands) {
+      const w = await walkRoute({ lat: STOPS[c.st][4], lon: STOPS[c.st][5] }, dest).catch(() => null);
+      if (w && (!best || w.m < best.w.m)) best = { c, w };
+    }
+    if (!box.isConnected) return;
+    if (!best) { box.innerHTML = ''; return; }
+    const g = STOP_GROUP[best.c.st], from = { lat: STOPS[best.c.st][4], lon: STOPS[best.c.st][5] };
+    box.innerHTML = `<div class="card">
+      <div class="card-h"><div class="grow">
+        <h2>建議喺「${esc(g.name)}」落車</h2>
+        <div class="meta">第 ${best.c.n + 1} 站 · 行去 ${esc(dest.name)} ${walkLabel(best.w)}</div>
+      </div>
+      <a class="mapbtn" href="${gmapWalk(from, dest)}" target="_blank" rel="noopener">步行路線</a>
+      </div></div>`;
+    const row = [...$view.querySelectorAll('.statichit')].find(el => el.querySelector('[data-g]')?.dataset.g === g.key);
+    if (row) { row.classList.add('here'); }
+  }
+
+  /* ---------- destination view ---------- */
+  function renderDest() {
+    $view.innerHTML = `
+      <div class="backline"><button id="back">‹ 返回</button><span class="t">去邊度</span></div>
+      <div class="searchbox">
+        <input id="dq" type="search" placeholder="輸入地址／地點（例：三陂坊 荃灣）" autocomplete="off" enterkeyhint="search">
+      </div>
+      <div id="dout"></div>`;
+    const q = document.getElementById('dq');
+    const out = document.getElementById('dout');
+    document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/saved'));
+
+    const paintWalk = async chosen => {
+      out.innerHTML = `<div class="sec-title">${esc(chosen.name)}</div>
+        <div class="card"><div class="setrow"><div class="grow">
+          <div class="setlabel">${esc(chosen.name)}</div>
+          <div class="meta">${esc(chosen.detail || '')} · ${chosen.lat.toFixed(5)}, ${chosen.lon.toFixed(5)}</div>
+        </div><button class="pill" id="cleardest">清除</button></div></div>
+        <div class="empty" id="dloading">計算最近嘅站…</div>`;
+      document.getElementById('cleardest').onclick = () => { dest = null; writeDest(); renderDest(); };
+
+      // nearest to the DESTINATION, not to me
+      const cands = GROUPS.map(g => {
+        let d = Infinity;
+        for (const m of g.members) {
+          const st = STOPS[m];
+          if (!st[4]) continue;
+          d = Math.min(d, dist({ lat: st[4], lon: st[5] }, { lat: chosen.lat, lon: chosen.lon }));
+        }
+        return [d, g];
+      }).filter(([d]) => isFinite(d)).sort((a, b) => a[0] - b[0]).slice(0, 6);
+      const rows = [];
+      for (const [, g] of cands) {
+        const i = g.members.find(m => STOPS[m][4]);
+        if (i == null) continue;
+        const w = await walkRoute({ lat: STOPS[i][4], lon: STOPS[i][5] }, chosen).catch(() => null);
+        rows.push({ g, w, s: STOPS[i] });
+      }
+      rows.sort((a, b) => (a.w ? a.w.m : 1e9) - (b.w ? b.w.m : 1e9));
+      const load = document.getElementById('dloading');
+      if (load) load.remove();
+      out.insertAdjacentHTML('beforeend', `<div class="sec-title">最近嘅站（步行距離）</div><div class="group">${rows.map(({ g, w, s }) => `
+        <div class="hit pairhit">
+          <button class="t linkish" data-g="${esc(g.key)}">
+            <div class="n">${esc(g.name)}${w ? ` <span class="dist">${walkLabel(w)}</span>` : ''}</div>
+            <div class="s">${esc(routeSummary(g))}</div>
+          </button>
+          ${w ? `<a class="mapbtn" href="${gmapWalk({ lat: s[4], lon: s[5] }, chosen)}" target="_blank" rel="noopener">路線</a>` : ''}
+        </div>`).join('')}</div>`);
+      out.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { location.hash = '#/stop/' + encodeURIComponent(b.dataset.g); });
+    };
+
+    const idleSearch = () => { if (dest) paintWalk(dest); else out.innerHTML = '<div class="empty">打地址，或者揀下面嘅搜尋結果。</div>'; };
+
+    let timer2 = null;
+    q.oninput = () => {
+      clearTimeout(timer2);
+      const term = q.value.trim();
+      if (!term) { idleSearch(); return; }
+      timer2 = setTimeout(async () => {
+        out.innerHTML = '<div class="empty">搵地址…</div>';
+        try {
+          const hits = await geocode(term);
+          if (!hits.length) { out.innerHTML = '<div class="empty">搵唔到呢個地址，試下加地區名（例：三陂坊 荃灣）。</div>'; return; }
+          out.innerHTML = `<div class="sec-title">地址</div><div class="group">${hits.map((h, i) => `
+            <button class="hit" data-d="${i}">
+              <span class="t"><div class="n">${esc(h.name)}</div><div class="s">${esc(h.detail || '')}</div></span>
+            </button>`).join('')}</div>`;
+          out.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
+            dest = hits[+b.dataset.d]; dest.name = dest.name || dest.detail; writeDest(); paintWalk(dest);
+          });
+        } catch {
+          out.innerHTML = '<div class="empty">搵地址失敗，請檢查網絡。</div>';
+        }
+      }, 600);
+    };
+
+    idleSearch();
+  }
+
   /* ---------- search ---------- */
   function renderSearch() {
     $view.innerHTML = `
       <div class="searchbox">
         <input id="q" type="search" placeholder="路線號 / 站名 / 兩地（例：屯門 美孚）" autocapitalize="characters" autocomplete="off" enterkeyhint="search">
         <button class="pill" id="near">附近</button>
+        <button class="pill" id="addr">地址</button>
       </div>
       <div id="results"></div>`;
     const q = document.getElementById('q');
     q.oninput = () => runSearch(q.value.trim());
     document.getElementById('near').onclick = () => { q.value = ''; runSearch(''); };
+    document.getElementById('addr').onclick = () => { location.hash = '#/dest'; };
     runSearch('');
     setTimeout(() => q.focus(), 60);
   }
@@ -843,6 +994,7 @@
           <div class="meta"><span id="total">${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'} · 撳站名睇到站時間</span></div>
         </div></div>
       </div>
+      <div id="alight"></div>
       <div class="group">${r.p.map((i, n) => {
         const g = STOP_GROUP[i];
         const on = isTripSaved(g.key, r.r, r.b);
@@ -857,6 +1009,7 @@
     const mark = $view.querySelector('.hit.here');
     if (mark) mark.scrollIntoView({ block: 'center' });
     fillDurations(r, here);
+    suggestAlight(r);
   }
 
   /* ---------- running-time estimate (first stop → each stop) ---------- */
@@ -974,6 +1127,7 @@
     if (h.startsWith('#/search')) setTab('search');
     else if (h.startsWith('#/saved')) setTab('saved');
     else if (h.startsWith('#/settings')) setTab(null);
+    else if (h.startsWith('#/dest')) setTab(null);
     if (m) {
       const [raw, qs] = m[2].split('?');
       const arg = decodeURIComponent(raw);
@@ -984,6 +1138,7 @@
     }
     if (h.startsWith('#/search')) renderSearch();
     else if (h.startsWith('#/settings')) renderSettings();
+    else if (h.startsWith('#/dest')) renderDest();
     else renderSaved();
   }
 
@@ -1126,6 +1281,7 @@
       await loadDb();
       buildGroups();
       readPrefs();
+      readDest();
       readSaved();
       route();
       if (prefs.weather && !geo && navigator.geolocation) {
