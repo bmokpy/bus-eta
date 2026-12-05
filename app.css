@@ -125,6 +125,7 @@ body{
 .switch.on{background:var(--accent)}
 .switch.on i{transform:translateX(18px)}
 .rowlink{cursor:pointer}
+.row.hl{background:var(--accent-soft); box-shadow:inset 3px 0 0 var(--accent)}
 .rowlink:active{background:var(--accent-soft)}
 .dur{
   flex:0 0 auto; min-width:58px; display:flex; flex-direction:column; align-items:flex-end; gap:1px;

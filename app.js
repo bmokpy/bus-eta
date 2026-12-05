@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v20';
+  const BUILD = 'v21';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -213,6 +213,21 @@
     }
     return best;
   }
+  /** One-shot position request; resolves null on refusal/timeout. */
+  function getPosition(opts) {
+    return new Promise(resolve => {
+      if (!navigator.geolocation) return resolve(null);
+      let done = false;
+      const finish = v => { if (!done) { done = true; resolve(v); } };
+      navigator.geolocation.getCurrentPosition(
+        p => finish({ lat: p.coords.latitude, lon: p.coords.longitude }),
+        () => finish(null),
+        Object.assign({ enableHighAccuracy: false, timeout: 6000, maximumAge: 0 }, opts || {})
+      );
+      setTimeout(() => finish(null), 7000);
+    });
+  }
+
   const stopDistM = i => {
     const s = STOPS[i];
     if (!geo || !s[4]) return null;
@@ -248,7 +263,7 @@
       const s = STOPS[i];
       if (!s[4]) continue;
       const d = dist(geo, { lat: s[4], lon: s[5] });
-      if (!best || d < best.d) best = { d, name: STOP_GROUP[i].name };
+      if (!best || d < best.d) best = { d, name: STOP_GROUP[i].name, key: STOP_GROUP[i].key };
     }
     return best;
   }
@@ -493,7 +508,7 @@
   }
 
   /* ---------- stop page ---------- */
-  function renderStop(key) {
+  function renderStop(key, hl) {
     const g = GROUP_BY_KEY.get(key);
     if (!g) { location.hash = '#/search'; return; }
     const d = groupDist(g);
@@ -517,10 +532,10 @@
       toggleStop(key);
       e.currentTarget.classList.toggle('on', isStopSaved(key));
     };
-    loadGroupRows(g);
+    loadGroupRows(g, hl);
   }
 
-  async function loadGroupRows(g) {
+  async function loadGroupRows(g, hl) {
     const my = ++seq, ul = document.getElementById('srows');
     if (!ul) return;
     try {
@@ -529,7 +544,8 @@
       if (my !== seq) return;
       ul.innerHTML = rows.map(r => {
         const on = isTripSaved(g.key, r.route, r.dir);
-        return `<li class="row rowlink" data-route="${esc(routeKeyFor(g, r.route, r.dir))}">
+        const isHl = hl && hl === r.route + '|' + r.dir;
+        return `<li class="row rowlink${isHl ? ' hl' : ''}" data-route="${esc(routeKeyFor(g, r.route, r.dir))}" data-hl="${esc(r.route + '|' + r.dir)}">
           <span class="badge ${COC[r.co]}">${esc(r.route)}</span>
           <span class="dest">${esc(r.dest || '')}<div class="sub">${esc(CO[r.co])}${r.rmk ? ' · ' + esc(r.rmk) : ''}</div></span>
           <span class="etas">${chips(r)}</span>
@@ -540,6 +556,10 @@
       ul.innerHTML = '<li class="row"><span class="dest warn">未能取得資料，請檢查網絡</span></li>';
     }
     stamp();
+    if (hl) {
+      const row = ul.querySelector('.row.hl');
+      if (row) setTimeout(() => row.scrollIntoView({ block: 'center' }), 60);
+    }
   }
 
   /* ---------- settings ---------- */
@@ -706,7 +726,7 @@
 
     box.innerHTML =
       (routes.length ? `<div class="sec-title">路線</div><div class="group">${routes.map(r => `
-        <button class="hit" data-route="${esc(r.k)}">
+        <button class="hit" data-route="${esc(r.k)}" data-near="${esc((() => { const n = nearestOnRoute(r); return n ? n.key : ''; })())}" data-hl="${esc(r.r + '|' + r.b)}">
           <span class="co ${COC[r.co]}">${CO[r.co]}</span>
           <span class="t"><div class="n"><b>${esc(r.r)}</b>　${esc(labels(r).o)} → ${esc(labels(r).d)}</div>
           <div class="s">${(() => { const n = nearestOnRoute(r); return n ? '最近站：' + esc(n.name) + ' · ' + fmtDist(n.d) : r.p.length + ' 個站'; })()}</div></span>
@@ -752,7 +772,13 @@
   }
 
   function wireHits(box) {
-    box.querySelectorAll('[data-route]').forEach(b => b.onclick = () => { location.hash = '#/route/' + encodeURIComponent(b.dataset.route); });
+    box.querySelectorAll('[data-route]').forEach(b => b.onclick = () => {
+      if (b.dataset.near) {   // show arrivals at your closest stop, not the whole stop list
+        location.hash = '#/stop/' + encodeURIComponent(b.dataset.near) + (b.dataset.hl ? '?h=' + encodeURIComponent(b.dataset.hl) : '');
+        return;
+      }
+      location.hash = '#/route/' + encodeURIComponent(b.dataset.route);
+    });
     box.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { location.hash = '#/stop/' + encodeURIComponent(b.dataset.g); });
   }
 
@@ -928,10 +954,11 @@
     else if (h.startsWith('#/saved')) setTab('saved');
     else if (h.startsWith('#/settings')) setTab(null);
     if (m) {
-      const [raw, qs] = m[2].split('?s=');
+      const [raw, qs] = m[2].split('?');
       const arg = decodeURIComponent(raw);
-      if (m[1] === 'stop') renderStop(arg);
-      else renderRoute(arg, qs ? decodeURIComponent(qs) : '');
+      const params = new URLSearchParams(qs || '');
+      if (m[1] === 'stop') renderStop(arg, params.get('h') || '');
+      else renderRoute(arg, params.get('s') || '');
       return;
     }
     if (h.startsWith('#/search')) renderSearch();
@@ -1013,7 +1040,7 @@
     }
 
     const routeLink = e.target.closest('[data-route]');
-    if (routeLink && routeLink.dataset.route) {
+    if (routeLink && routeLink.dataset.route && !routeLink.closest('#results')) {
       location.hash = '#/route/' + encodeURIComponent(routeLink.dataset.route);
       return;
     }
@@ -1030,7 +1057,12 @@
       groupCache.clear(); jsonCache.clear();
       if (m) await loadGroupRows(GROUP_BY_KEY.get(decodeURIComponent(m[1])));
       else if (!h.startsWith('#/search')) await refreshAll();
-      else runSearch(document.getElementById('q').value.trim());
+      else {
+        const pos = await getPosition();
+        if (pos) { geo = pos; loadWeather(); }
+        const q = document.getElementById('q');
+        if (q && q.value.trim()) runSearch(q.value.trim()); else nearby();
+      }
     } finally { setTimeout(() => $refresh.querySelector('.spin-target')?.classList.remove('spin'), 700); }
   };
 
