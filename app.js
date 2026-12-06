@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v90';
+  const BUILD = 'v94';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -76,6 +76,41 @@
         for (const i of c.members) STOP_GROUP[i] = c;
       });
     }
+  }
+
+  /* ---------- 400 m interchange pockets ----------------------------------------------------------
+     Stop names are a poor join key (屯門公路轉車站 vs 屯門公路轉車站(屯門方向), 九巴 vs 城巴),
+     so interchanges are matched by grid cell (~400 m square) instead of by name.
+     Cells are used as-is (no union-find) so a long road can't chain a whole district into one "interchange". */
+  const GCELL = 0.0036;                                   // ≈400 m
+  const cellOf = i => {
+    const s = STOPS[i];
+    return (s && s[4]) ? Math.floor(s[4] / GCELL) + ',' + Math.floor(s[5] / GCELL) : null;
+  };
+  let CELLS = null;
+  function buildCells() {
+    CELLS = new Map();
+    for (let i = 0; i < STOPS.length; i++) {
+      const k = cellOf(i);
+      if (!k) continue;
+      if (!CELLS.has(k)) CELLS.set(k, []);
+      CELLS.get(k).push(i);
+    }
+    return CELLS;
+  }
+  const ikey = i => {
+    const k = cellOf(i);
+    return k ? 'P' + k : (STOP_GROUP[i] ? STOP_GROUP[i].co + '|' + STOP_GROUP[i].name : '#' + i);
+  };
+  /** ETA group for a stop: every platform in its 400 m cell, whatever its name or company. */
+  function clusterGroup(i) {
+    if (!CELLS) buildCells();
+    const all = CELLS.get(cellOf(i)) || [i];
+    const near = all.length > 8
+      ? all.map(n => [dist({ lat: STOPS[n][4], lon: STOPS[n][5] }, { lat: STOPS[i][4], lon: STOPS[i][5] }), n])
+        .sort((a, b) => a[0] - b[0]).slice(0, 8).map(x => x[1])
+      : all;
+    return { co: STOPS[i][0], name: STOPS[i][2], members: near, key: 'C' + cellOf(i) };
   }
 
   /* ---------- saved: [{t:'stop'|'trip', k, r?, d?}] ---------- */
@@ -155,7 +190,7 @@
     await Promise.all(g.members.map(async i => {
       const id = STOPS[i][1];
       try {
-        if (g.co === 'K') {
+        if (STOPS[i][0] === 'K') {
           const j = await getJson(API.kmbStop(id));
           for (const e of (j.data || [])) add(e.route, e.dir, e.service_type, e.dest_tc || e.dest_en, e.eta, e.rmk_tc, i + '|' + e.service_type);
         } else {
@@ -786,6 +821,7 @@
      *  an interchange like 屯門公路轉車站 is one name spread over several platforms/ids,
      *  so 61M and 252 only line up if we ignore both the id and the distance. */
     const gkey = i => (STOP_GROUP[i] ? `${STOP_GROUP[i].co}|${STOP_GROUP[i].name}` : '#' + i);
+    if (!CELLS) buildCells();               // 400 m interchange pockets, built once per session
 
     const nearMe = GROUPS.filter(g => g.lat).map(g => [dist(origin, { lat: g.lat, lon: g.lon }), g])
       .sort((a, b) => a[0] - b[0]).slice(0, 8);
@@ -840,21 +876,21 @@
       if (bi >= 0) {
         const bo = { g: STOP_GROUP[r.p[bi]], w: board.get(gkey(r.p[bi])).w };
         for (let n = bi; n < r.p.length; n++) {
-          const k = gkey(r.p[n]);
-          if (board.has(k)) continue;             // don't "transfer" where you got on
+          const k = ikey(r.p[n]);
+          if (board.has(gkey(r.p[n]))) continue;   // don't "transfer" where you got on
           if (!fwd.has(k)) fwd.set(k, []);
           const arr = fwd.get(k);
-          if (arr.length < 4) arr.push({ r, n, bo, direct, bi });
+          if (arr.length < 12) arr.push({ r, n, bo, direct, bi });
         }
       }
       if (ai >= 0) {
         const al = { g: STOP_GROUP[r.p[ai]], w: alight.get(gkey(r.p[ai])).w };
         for (let n = ai; n >= 0; n--) {
-          const k = gkey(r.p[n]);
-          if (alight.has(k)) continue;            // don't "transfer" where you get off
+          const k = ikey(r.p[n]);
+          if (alight.has(gkey(r.p[n]))) continue;  // don't "transfer" where you get off
           if (!back.has(k)) back.set(k, []);
           const arr = back.get(k);
-          if (arr.length < 4) arr.push({ r, n, al, ai, direct });
+          if (arr.length < 12) arr.push({ r, n, al, ai, direct });
         }
       }
     }
@@ -873,8 +909,9 @@
         two.push({
           a: f, b, t: k, tName: tg ? tg.name : '', tGroup: tg, rideA, rideB, aStop, bStop,
           walk: f.bo.w.m + b.al.w.m,
-          // rank by walking + roughly how much riding it costs, so silly detours sink
-          score: f.bo.w.m + b.al.w.m + 400 + 250 * (rideA + rideB) - (isBbi ? 400 : 0),
+          // minutes: walking + the ride + a waiting penalty at each end
+          score: walkMin(f.bo.w) + rideEstimate(f.r, f.bi, f.n) + rideEstimate(b.r, b.n, b.ai)
+            + walkMin(b.al.w) + 8 + 8 - (isBbi ? 3 : 0),
         });
       }
     }
@@ -908,7 +945,7 @@
     for (const r of usable) {
       const fPos = [], bPos = [];
       for (let n = 0; n < r.p.length; n++) {
-        const k = gkey(r.p[n]);
+        const k = ikey(r.p[n]);
         if (fwd.has(k)) fPos.push({ n, k });
         if (back.has(k)) bPos.push({ n, k });
       }
@@ -918,6 +955,8 @@
         for (const A of fwd.get(f.k)) for (const B of back.get(b.k)) {
           if (A.direct || B.direct) continue;
           if (A.r.r === B.r.r || r.r === A.r.r || r.r === B.r.r) continue;
+          // 任何一程唔係常規路線（通宵/賽馬/繁忙/特別班次），成條方案唔要
+          if (routeKind(A.r).k !== 'regular' || routeKind(r).k !== 'regular' || routeKind(B.r).k !== 'regular') continue;
           const legA = A.n - A.bi, legM = b.n - f.n, legB = B.ai - B.n;
           if (legA <= 0 || legM <= 0 || legB <= 0) continue;
           const stops = legA + legM + legB;
@@ -1039,12 +1078,12 @@
     } catch { plan = { direct: [], transfer: [] }; }
     if (!slot.isConnected) return;
 
-    const items = [
+    const base = [
       ...plan.direct.map(j => ({ kind: 'direct', j })),
       ...plan.transfer.map(j => ({ kind: 'transfer', j })),
-      ...(plan.triple || []).map(j => ({ kind: 'triple', j })),
     ];
-    if (!items.length) {
+    const tripleItems = () => (plan.triple || []).map(j => ({ kind: 'triple', j }));
+    if (!base.length && !tripleItems().length) {
       slot.innerHTML = '<div class="notice">附近 1.5 公里內冇直達或一轉車嘅路線，試下用「附近」睇有咩車搭。</div>';
       return;
     }
@@ -1053,17 +1092,17 @@
     const judge = async it => {
       const j = it.j;
       let a, b = null, c = null;
-      if (it.kind === 'direct') a = await nextBus(j.bo.g, j.r.r);
+      if (it.kind === 'direct') a = await nextBus(clusterGroup(j.r.p[j.b]), j.r.r);
       else if (it.kind === 'transfer') {
-        a = await nextBus(j.a.bo.g, j.a.r.r);
-        if (a.ok !== false) b = await nextBus(j.tGroup || STOP_GROUP[j.bStop], j.b.r.r);
+        a = await nextBus(clusterGroup(j.a.r.p[j.a.bi]), j.a.r.r);
+        if (a.ok !== false) b = await nextBus(clusterGroup(j.bStop), j.b.r.r);
       } else {
         // exact platform first, then the merged stop group (same name, all platforms)
         const one = i => ({ co: STOPS[i][0], name: STOPS[i][2], members: [i], key: `one|${i}` });
         const at = async (i, route) => {
           const seen = [];
           let best = { ok: false };
-          for (const g of [one(i), STOP_GROUP[i]]) {
+          for (const g of [clusterGroup(i), one(i)]) {
             if (!g || seen.includes(g.key)) continue;
             seen.push(g.key);
             const r = await nextBus(g, route);
@@ -1072,21 +1111,22 @@
           }
           return best;
         };
-        a = await nextBus(j.a.bo.g, j.a.r.r);
+        a = await nextBus(clusterGroup(j.a.r.p[j.a.bi]), j.a.r.r);
         if (a.ok !== false) b = await at(j.mid.r.p[j.mid.bi], j.mid.r.r);
         if (b && b.ok !== false) c = await at(j.b.r.p[j.b.n], j.b.r.r);
       }
       return { ...it, a, b, c };
     };
-    let res;
-    try {
-      res = await Promise.race([
-        mapLimit(items, 3, judge),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 12000)),
-      ]);
-    } catch { res = items.map(it => ({ ...it, a: { ok: null }, b: null })); }
+    const judgeAll = async list => {
+      try {
+        return await Promise.race([
+          mapLimit(list, 3, judge),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 12000)),
+        ]);
+      } catch { return list.map(it => ({ ...it, a: { ok: null }, b: null, c: null })); }
+    };
 
-    const judged = res.map(x => {
+    const toJudged = x => {
       const j = x.j, a = x.a || { ok: null }, b = x.b, c = x.c;
       if (x.kind === 'triple') {
         const live = a.ok === false ? false
@@ -1115,7 +1155,27 @@
         tWalkM: x.kind === 'direct' ? 0 : walkMin(j.tWalk),
         rideA, rideB,
       };
-    });
+    };
+
+    const est = x => x.kind === 'direct'
+      ? x.walkIn + x.rideA + x.walkOut
+      : x.walkIn + x.rideA + x.tWalkM + x.rideB + x.walkOut + 16;
+    let res = await judgeAll(base);
+    let judged = res.map(toJudged);
+    const avail = judged.filter(x => x.live !== false);
+    const bestAvail = avail.length ? Math.min(...avail.map(est)) : Infinity;
+    const bestTriple = (plan.triple || []).length ? Math.min(...plan.triple.map(j => j.score)) : Infinity;
+    // two-transfer plans only matter when nothing is running, or when they beat the best
+    // one-transfer option by a clear margin (a 170-minute airport detour shouldn't hide them)
+    if (tripleItems().length && (!avail.length || bestTriple + 10 < bestAvail)) {
+      slot.innerHTML = '<div class="notice">' + (avail.length ? '比較緊轉兩次車…' : '冇現成班次，搵緊轉兩次車…') + '</div>';
+      res = res.concat(await judgeAll(tripleItems()));
+      judged = res.map(toJudged);
+    }
+    if (!judged.length) {
+      slot.innerHTML = '<div class="notice">附近 1.5 公里內冇直達或一轉車嘅路線，試下用「附近」睇有咩車搭。</div>';
+      return;
+    }
     if (!slot.isConnected) return;
 
     const measure = x => {
@@ -1265,18 +1325,19 @@
     const on = judged.filter(x => x.live !== false).sort((x, y) => measure(x).total - measure(y).total);
     const off = judged.filter(x => x.live === false).sort((x, y) => measure(x).total - measure(y).total);
 
+    // sections in fastest-first order, so a quicker two-transfer plan isn't buried under a slow one-transfer
+    const SECS = [
+      { kind: 'direct', label: '一程車', id: 'jlist-direct', base: 0 },
+      { kind: 'transfer', label: '轉一次車', id: 'jlist-transfer', base: 100 },
+      { kind: 'triple', label: '轉兩次車', id: 'jlist-triple', base: 300 },
+    ].map(sec => {
+      const rows = on.filter(x => x.kind === sec.kind);
+      return { ...sec, rows, best: rows.length ? Math.min(...rows.map(x => measure(x).total)) : Infinity };
+    }).filter(sec => sec.rows.length).sort((a, b) => a.best - b.best);
     let html = '';
-    if (on.some(x => x.kind === 'direct')) {
-      html += '<div class="sec-title big">一程車</div><div class="jlist" id="jlist-direct">'
-        + on.filter(x => x.kind === 'direct').map((x, i) => skeleton(x, false, i)).join('') + '</div>';
-    }
-    if (on.some(x => x.kind === 'transfer')) {
-      html += '<div class="sec-title big">轉一次車</div><div class="jlist" id="jlist-transfer">'
-        + on.filter(x => x.kind === 'transfer').map((x, i) => skeleton(x, false, 100 + i)).join('') + '</div>';
-    }
-    if (on.some(x => x.kind === 'triple')) {
-      html += '<div class="sec-title big">轉兩次車</div><div class="jlist" id="jlist-triple">'
-        + on.filter(x => x.kind === 'triple').map((x, i) => skeleton(x, false, 300 + i)).join('') + '</div>';
+    for (const sec of SECS) {
+      html += `<div class="sec-title big">${sec.label}</div><div class="jlist" id="${sec.id}">`
+        + sec.rows.map((x, i) => skeleton(x, false, sec.base + i)).join('') + '</div>';
     }
     if (!on.length) html += '<div class="notice">而家冇一條全程都開緊嘅方案，下面係時段限定嘅選擇。</div>';
     if (off.length) {
