@@ -12,15 +12,18 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v121';
+  const BUILD = 'v122';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
   let STOPS = [], ROUTES = [], ROUTE_BY_KEY = new Map(), STOP_ROUTES = [];
   let GROUPS = [], GROUP_BY_KEY = new Map(), STOP_GROUP = [];
   let saved = [], geo = null, timer = null, seq = 0;
-  const PREF_DEFAULTS = { groupDirs: true, weather: true, swapTrip: true, showFare: true, walkSpeed: 0.5, interchangeM: 500 };
+  const PREF_DEFAULTS = { groupDirs: true, weather: true, swapTrip: true, showFare: true, walkSpeed: 0.5, interchangeM: 500, boardM: 1000, alightM: 1000 };
   let prefs = { ...PREF_DEFAULTS };
+  // 機場／口岸線只可以做「目的地本身就係機場／口岸」嘅方案，唔可以做中途轉車程
+  const isAirportLine = no => /^(A|E|NA)\d/i.test(String(no || '')) || /機場|口岸|港珠澳/.test(String(no || ''));
+  const destIsAirport = () => /機場|口岸|港珠澳|Airport|博覽館/i.test((dest && dest.name) || '');
 
   function readPrefs() {
     try { prefs = Object.assign({ ...PREF_DEFAULTS }, JSON.parse(localStorage.getItem(PREF_KEY) || '{}')); }
@@ -871,8 +874,10 @@
     const [bw, aw] = await Promise.all([walkBatch(origin, nearMe), walkBatch(destPt, nearDest)]);
 
     const board = new Map(), alight = new Map();
-    nearMe.forEach(([, g], n) => { const w = bw[n]; if (w && w.m <= 1600) board.set(`${g.co}|${g.name}`, { g, w }); });
-    nearDest.forEach(([, g], n) => { const w = aw[n]; if (w && w.m <= 2000) alight.set(`${g.co}|${g.name}`, { g, w }); });
+    const BOARD_M = Math.max(200, Math.min(3000, Number(prefs.boardM) || 1000));
+    const ALIGHT_M = Math.max(200, Math.min(3000, Number(prefs.alightM) || 1000));
+    nearMe.forEach(([, g], n) => { const w = bw[n]; if (w && w.m <= BOARD_M) board.set(`${g.co}|${g.name}`, { g, w }); });
+    nearDest.forEach(([, g], n) => { const w = aw[n]; if (w && w.m <= ALIGHT_M) alight.set(`${g.co}|${g.name}`, { g, w }); });
     window.__plan = { board: board.size, alight: alight.size, nearMe: nearMe.length, nearDest: nearDest.length,
       bw: bw.map(x => x && Math.round(x.m)), aw: aw.map(x => x && Math.round(x.m)),
       names: nearMe.map(([, g]) => g.name + '@' + g.lat.toFixed(4) + ',' + g.lon.toFixed(4)) };
@@ -971,6 +976,7 @@
     two.sort((x, y) => x.score - y.score);
     const seenT = new Set(), transfer = [];
     for (const j of two) {
+      if (isAirportLine(j.b.r.r) && !destIsAirport()) continue;
       const k = `${j.a.r.r}|${j.b.r.r}`;
       if (seenT.has(k)) continue;
       seenT.add(k); transfer.push(j);
@@ -1533,6 +1539,16 @@
           <input id="walkspeed" class="numinput" type="number" inputmode="decimal" step="0.05" min="0.2" max="2" value="${Number(prefs.walkSpeed) || 0.5}">
         </div>
         <div class="setrow">
+          <div class="grow"><div class="setlabel">起點 → 第一個站 步行上限</div>
+            <div class="meta">米（預設 1000，可調 200–3000）。超出嘅站唔會做上車站</div></div>
+          <input id="boardm" class="numinput" type="number" inputmode="numeric" step="50" min="200" max="3000" value="${Number(prefs.boardM) || 1000}">
+        </div>
+        <div class="setrow">
+          <div class="grow"><div class="setlabel">最後一個站 → 目的地 步行上限</div>
+            <div class="meta">米（預設 1000，可調 200–3000）。超出嘅站唔會做落車站</div></div>
+          <input id="alightm" class="numinput" type="number" inputmode="numeric" step="50" min="200" max="3000" value="${Number(prefs.alightM) || 1000}">
+        </div>
+        <div class="setrow">
           <div class="grow"><div class="setlabel">轉車站配對半徑</div>
             <div class="meta">米（預設 500）。同一個半徑範圍內嘅月台當同一個轉車站，細啲更嚴、大啲更容易配對</div></div>
           <input id="interchangem" class="numinput" type="number" inputmode="numeric" step="50" min="100" max="1500" value="${Number(prefs.interchangeM) || 500}">
@@ -1563,6 +1579,16 @@
       icIn.value = v;
       CELLS = null;                                   // rebuild the grid next time it's needed
       writePrefs();
+    };
+    const bmIn = document.getElementById('boardm');
+    if (bmIn) bmIn.onchange = () => {
+      const v = Math.min(3000, Math.max(200, Math.round(Number(bmIn.value) || 1000)));
+      prefs.boardM = v; bmIn.value = v; writePrefs();
+    };
+    const amIn = document.getElementById('alightm');
+    if (amIn) amIn.onchange = () => {
+      const v = Math.min(3000, Math.max(200, Math.round(Number(amIn.value) || 1000)));
+      prefs.alightM = v; amIn.value = v; writePrefs();
     };
     const wsIn = document.getElementById('walkspeed');
     if (wsIn) wsIn.onchange = () => {
