@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v71';
+  const BUILD = 'v73';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1002,7 +1002,7 @@
       if (x.kind === 'direct') {
         steps = step(markBadge(j.r), `上車：${esc(j.bo.g.name)}${kindTag(j.r)}`, `行 ${walkLabel(j.bo.w)}${bad ? '' : ' · ' + waitA}`)
           + step(markDot, `落車：${esc(STOPS[j.r.p[j.a]][2])}`,
-                 `車程約 ${x.rideA} 分鐘 · 再行 ${walkLabel(j.al.w)}`);
+                 `車程約 <b data-ride="a">${x.rideA}</b> 分鐘 · 再行 ${walkLabel(j.al.w)}`);
       } else {
         const sameStop = j.aStop === j.bStop || (j.tWalk && j.tWalk.m < 40);
         const offName = STOPS[j.aStop][2], boardName = STOPS[j.bStop][2];
@@ -1010,10 +1010,10 @@
           : (boardName === offName ? '轉車：附近月台' : `轉車：${esc(boardName)}`);
         const tSub = [sameStop ? '' : `行 ${walkLabel(j.tWalk)}`, waitB].filter(Boolean).join(' · ');
         steps = step(markBadge(j.a.r), `上車：${esc(j.a.bo.g.name)}${kindTag(j.a.r)}`, `行 ${walkLabel(j.a.bo.w)}${bad ? '' : ' · ' + waitA}`)
-          + step(markDot, `落車：${esc(offName)}`, `車程約 ${x.rideA} 分鐘`)
+          + step(markDot, `落車：${esc(offName)}`, `車程約 <b data-ride="a">${x.rideA}</b> 分鐘`)
           + step(markBadge(j.b.r), tTitle, tSub)
           + step(markDot, `落車：${esc(STOPS[j.b.r.p[j.b.ai]][2])}`,
-                 `車程約 ${x.rideB} 分鐘 · 再行 ${walkLabel(j.b.al.w)}`);
+                 `車程約 <b data-ride="b">${x.rideB}</b> 分鐘 · 再行 ${walkLabel(j.b.al.w)}`);
       }
 
       const rk = x.kind === 'direct' ? j.r.k : j.b.r.k;
@@ -1023,8 +1023,14 @@
       const fareB = x.kind === 'direct' ? '' : j.b.n;
       const routeA = x.kind === 'direct' ? j.r.k : j.a.r.k;
       const routeB = x.kind === 'direct' ? '' : j.b.r.k;
+      const fromA = x.kind === 'direct' ? j.b : j.a.bi;
+      const toA = x.kind === 'direct' ? j.a : j.a.n;
+      const fromB = x.kind === 'direct' ? '' : j.b.n;
+      const toB = x.kind === 'direct' ? '' : j.b.ai;
       return `<button class="jcard${bad ? ' off' : ''}" data-rk="${esc(rk)}" data-st="${st}"
-        data-fare-a="${fareA}" data-fare-b="${fareB}" data-route-a="${esc(routeA)}" data-route-b="${esc(routeB)}">
+        data-fare-a="${fareA}" data-fare-b="${fareB}" data-route-a="${esc(routeA)}" data-route-b="${esc(routeB)}"
+        data-walk="${x.walkTotal}" data-wait="${x.waitTotal}"
+        data-from-a="${fromA}" data-to-a="${toA}" data-from-b="${fromB}" data-to-b="${toB}">
         <div class="jhead">
           <span class="jbig">${x.total}<em>分鐘</em></span>
           ${chips || '<span class="offtag">而家冇班次</span>'}
@@ -1044,18 +1050,49 @@
       location.hash = `#/route/${encodeURIComponent(btn.dataset.rk)}?s=${encodeURIComponent(STOP_GROUP[+btn.dataset.st].key)}`;
     });
 
-    // fares arrive later; add them to the header chips
-    if (prefs.showFare) slot.querySelectorAll('.jcard').forEach(async card => {
+    // ride times and fares arrive later: refresh both, then recompute the headline total
+    [...slot.querySelectorAll('.jcard')].slice(0, 6).forEach(async card => {   // cap the extra requests
       const ra = ROUTE_BY_KEY.get(card.dataset.routeA);
       const rb = card.dataset.routeB ? ROUTE_BY_KEY.get(card.dataset.routeB) : null;
+      const ride = async (r, from, to) => {
+        if (!r || from === '' || to === '' || from == null || to == null) return null;
+        try {
+          const mins = await routeMins(r);
+          const v = mins[+to] - mins[+from];
+          return v > 0 ? Math.round(v) : null;
+        } catch { return null; }
+      };
+      const [rA, rB] = await Promise.all([
+        ride(ra, card.dataset.fromA, card.dataset.toA),
+        ride(rb, card.dataset.fromB, card.dataset.toB),
+      ]);
+      if (!card.isConnected) return;
+
+      const cellA = card.querySelector('[data-ride="a"]');
+      const cellB = card.querySelector('[data-ride="b"]');
+      if (rA != null && cellA) cellA.textContent = rA;
+      if (rB != null && cellB) cellB.textContent = rB;
+
+      // recompute the headline once real ride times are known
+      if (!card.classList.contains('off') && (rA != null || rB != null)) {
+        const walk = +card.dataset.walk || 0, wait = +card.dataset.wait || 0;
+        const rideA = rA != null ? rA : Number(cellA && cellA.textContent) || 0;
+        const rideB = rB != null ? rB : Number(cellB && cellB.textContent) || 0;
+        const total = walk + wait + rideA + rideB;
+        const big = card.querySelector('.jbig'), chips = card.querySelector('.chips');
+        if (big) big.innerHTML = `${total}<em>分鐘</em>`;
+        if (chips) chips.innerHTML = `<i>行 ${walk}</i><i>等 ${wait}</i><i>車 ${rideA + rideB}</i>`;
+      }
+
+      if (!prefs.showFare) return;
       const [fa, fb] = await Promise.all([ra ? fareFor(ra) : null, rb ? fareFor(rb) : null]);
       const f1 = fa ? window.Fare.legFare(fa, +card.dataset.fareA) : null;
       const f2 = fb && card.dataset.fareB !== '' ? window.Fare.legFare(fb, +card.dataset.fareB) : null;
-      const total = window.Fare.journeyFare([f1, f2]);
+      const fare = window.Fare.journeyFare([f1, f2]);
       const head = card.querySelector('.jhead');
-      if (!total || !head || head.querySelector('.farechip')) return;
+      if (!fare || !head || head.querySelector('.farechip') || !card.isConnected) return;
       const partial = (rb && !Number.isFinite(f2)) || (ra && !Number.isFinite(f1));
-      const label = window.Fare.fmtFare(total) + (partial ? '+' : '');
+      const label = window.Fare.fmtFare(fare) + (partial ? '+' : '');
       head.insertAdjacentHTML('beforeend', `<span class="chips farechip"${partial ? ' title="有路段未計車費（城巴或未有資料）"' : ''}><i>${label}</i></span>`);
     });
   }
@@ -1576,8 +1613,11 @@
     const idxs = r.p, mins = [0];
     for (let n = 1; n < idxs.length; n++) {
       const dKm = (segDist(STOPS[idxs[n - 1]], STOPS[idxs[n]]) || 0) / 1000;
-      const guess = Math.max(0.4, dKm / 21 * 60 + 0.35);             // ~21 km/h incl. dwell (HK urban)
-      const lo = Math.max(0.3, dKm / 45 * 60), hi = dKm / 8 * 60 + 2.5;
+      // long hops are highway (45 km/h), short ones are city streets with lights (18 km/h);
+      // one flat speed made 15 km motorway runs look like an hour
+      const speed = dKm > 0.8 ? 45 : 18;
+      const guess = Math.max(0.35, dKm / speed * 60 + 0.3);
+      const lo = Math.max(0.3, dKm / 60 * 60), hi = dKm / 8 * 60 + 2.5;
       const cands = [];
       for (const a of etas[n - 1]) for (const b of etas[n]) {
         const m = (b - a) / 60000;
@@ -1592,6 +1632,16 @@
       }
       mins.push(mins[n - 1] + seg);
     }
+    return mins;
+  }
+
+  /** Cumulative minutes from the first stop, using real ETA deltas when available. */
+  async function routeMins(r) {
+    const hit = durCache.get(r.k);
+    if (hit && Date.now() - hit.t < 180000) return hit.mins;
+    const etas = await stopEtas(r, r.p);
+    const mins = estimateMinutes(r, etas);
+    durCache.set(r.k, { t: Date.now(), mins });
     return mins;
   }
 
