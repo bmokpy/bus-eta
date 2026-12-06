@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v89';
+  const BUILD = 'v90';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -636,18 +636,46 @@
 
   const inHK = p => p.lat > 22.13 && p.lat < 22.57 && p.lon > 113.82 && p.lon < 114.45;
 
+  const GEO_RANK = t => ({ city: 0, town: 0, district: 1, locality: 2, suburb: 2, neighbourhood: 3, quarter: 3,
+    village: 5, hamlet: 6, isolated_dwelling: 7, street: 8, house: 9 }[t] ?? 5);
+
+  /** HK names resolve badly on global geocoders (馬鞍山 → 馬鞍山村); our own stop list is the best gazetteer. */
+  function fromStops(q) {
+    const k = String(q || '').replace(/\s+/g, '');
+    if (k.length < 2) return null;
+    const bias = geo || { lat: 22.32, lon: 114.17 };
+    const hits = [];
+    for (const g of GROUPS) {
+      if (!g.lat || !g.lon) continue;
+      if (g.name.replace(/\s+/g, '').startsWith(k)) hits.push(g);
+    }
+    if (hits.length < 2) return null;                 // one stop isn't a place name
+    hits.sort((a, b) => dist(a, bias) - dist(b, bias));
+    const top = hits.slice(0, 8);
+    return {
+      name: `${q}（附近 ${hits.length} 個站）`,
+      detail: '由巴士站名定位',
+      lat: top.reduce((s, g) => s + g.lat, 0) / top.length,
+      lon: top.reduce((s, g) => s + g.lon, 0) / top.length,
+      type: 'locality',
+    };
+  }
+
   async function geocode(q) {
     const near = geo ? `&lat=${geo.lat}&lon=${geo.lon}` : '&lat=22.32&lon=114.17';
     const j = await getJson(`${PHOTON}?q=${encodeURIComponent(q)}&limit=6&lang=default${near}`);
-    return (j.features || []).map(f => {
+    const own = fromStops(q);
+    const out = (j.features || []).map(f => {
       const p = f.properties || {};
       const [lon, lat] = f.geometry.coordinates;
       const main = [p.name, p.street, p.housenumber].filter(Boolean).join(' ');
       const detail = [...new Set([p.district, p.city, p.state].filter(Boolean))].join(' · ');
-      return { name: main || detail, detail, lat, lon };
+      return { name: main || detail, detail, lat, lon, type: p.type || p.osm_value || 'other' };
     }).filter(x => isFinite(x.lat) && isFinite(x.lon))
-      // keep Hong Kong hits first: same names exist across the border (沙田 in 深圳 etc.)
-      .sort((a, b) => (inHK(b) ? 1 : 0) - (inHK(a) ? 1 : 0));
+      // Hong Kong hits first (沙田 also exists in 深圳), then towns before villages:
+      // 馬鞍山 must resolve to the town, not 馬鞍山村 up the hill.
+      .sort((a, b) => (inHK(a) ? 0 : 1) - (inHK(b) ? 0 : 1) || GEO_RANK(a.type) - GEO_RANK(b.type));
+    return own ? [own, ...out] : out;
   }
 
   const KMB_FARE = 'https://search.kmb.hk/KMBWebSite/Function/FunctionRequest.ashx?action=getstops';
