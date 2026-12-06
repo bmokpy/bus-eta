@@ -302,3 +302,7 @@ body{
   width:2px;background:var(--accent);opacity:.25;border-radius:2px}
 /* 5px clear gap where the rail meets each marker */
 .jmark .dot{box-shadow:0 0 0 5px var(--card)}
+/* 5px inline breathing room around the route-number markers */
+.jstep{grid-template-columns:56px 48px 1fr!important;column-gap:8px}
+.jmark .badge{margin-inline:5px}
+.jsteps::before{left:102px!important}
