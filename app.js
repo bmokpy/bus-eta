@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v122';
+  const BUILD = 'v123';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -30,6 +30,11 @@
     catch { prefs = { ...PREF_DEFAULTS }; }
   }
   const writePrefs = () => localStorage.setItem(PREF_KEY, JSON.stringify(prefs));
+  if (!prefs._mig1) {                                 // 一次性：舊預設 1000 → 500
+    if (Number(prefs.interchangeM) === 1000) prefs.interchangeM = 500;
+    prefs._mig1 = 1;
+    writePrefs();
+  }
 
   const $view = document.getElementById('view');
   const $refresh = document.getElementById('refresh');
@@ -1551,7 +1556,10 @@
         <div class="setrow">
           <div class="grow"><div class="setlabel">轉車站配對半徑</div>
             <div class="meta">米（預設 500）。同一個半徑範圍內嘅月台當同一個轉車站，細啲更嚴、大啲更容易配對</div></div>
-          <input id="interchangem" class="numinput" type="number" inputmode="numeric" step="50" min="100" max="1500" value="${Number(prefs.interchangeM) || 500}">
+          <div style="display:flex;gap:6px;align-items:center">
+            <input id="interchangem" class="numinput" type="number" inputmode="numeric" step="50" min="100" max="1500" value="${Number(prefs.interchangeM) || 500}">
+            <button class="pill" id="ic-reset">預設</button>
+          </div>
         </div>
       </div>
       <div class="card">
@@ -1589,6 +1597,13 @@
     if (amIn) amIn.onchange = () => {
       const v = Math.min(3000, Math.max(200, Math.round(Number(amIn.value) || 1000)));
       prefs.alightM = v; amIn.value = v; writePrefs();
+    };
+    const icReset = document.getElementById('ic-reset');
+    if (icReset) icReset.onclick = () => {
+      prefs.interchangeM = 500; writePrefs();
+      const el = document.getElementById('interchangem');
+      if (el) el.value = 500;
+      CELLS = null;
     };
     const wsIn = document.getElementById('walkspeed');
     if (wsIn) wsIn.onchange = () => {
