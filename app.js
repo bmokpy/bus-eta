@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v123';
+  const BUILD = 'v124';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1685,7 +1685,7 @@
       rows.sort((a, b) => (a.w ? a.w.m : 1e9) - (b.w ? b.w.m : 1e9));
       const load = document.getElementById('dloading');
       if (load) load.remove();
-      out.insertAdjacentHTML('beforeend', `<div class="sec-title">最近嘅站（步行距離）</div><div class="group">${rows.map(({ g, w, s }) => `
+      out.insertAdjacentHTML('beforeend', `<div class="sec-title">終點附近嘅站（步行距離）</div><div class="group">${rows.map(({ g, w, s }) => `
         <div class="hit pairhit">
           <button class="t linkish" data-g="${esc(g.key)}">
             <div class="n">${esc(g.name)}${w ? ` <span class="dist">${walkLabel(w)}</span>` : ''}</div>
