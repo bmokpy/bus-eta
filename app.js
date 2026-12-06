@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v117';
+  const BUILD = 'v118';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1594,22 +1594,22 @@
 
     const paintWalk = async chosen => {
       const fromName = simOrigin ? simOrigin.name : (geo ? '我而家位置（GPS）' : '未定位');
-      const fromMeta = simOrigin
-        ? `${simOrigin.lat.toFixed(5)}, ${simOrigin.lon.toFixed(5)} · 模擬位置`
-        : (geo ? `${geo.lat.toFixed(5)}, ${geo.lon.toFixed(5)} · 實時定位` : '開定位先計到');
-      out.innerHTML = simBar() + `<div class="card">
+      const fromTag = simOrigin ? '模擬位置' : (geo ? '實時定位' : '未定位');
+      out.innerHTML = `<div class="card tripcard">
         <div class="setrow"><div class="grow">
           <div class="setlabel">起點：${esc(fromName)}</div>
-          <div class="meta">${esc(fromMeta)}</div>
-        </div></div>
+          <div class="meta">${fromTag}</div>
+        </div>${simOrigin ? '<button class="pill" id="clearsim">清除</button>' : ''}</div>
         <div class="setrow"><div class="grow">
           <div class="setlabel">目的地：${esc(chosen.name)}</div>
-          <div class="meta">${esc(chosen.detail || '')} · ${chosen.lat.toFixed(5)}, ${chosen.lon.toFixed(5)}</div>
-        </div><button class="pill" id="cleardest">清除</button></div></div>
+          <div class="meta">${esc(chosen.detail || '')}</div>
+        </div><button class="pill" id="cleardest">清除</button></div>
+      </div>
         <div id="jslot"></div>
         <div class="empty" id="dloading">計算最近嘅站…</div>`;
       document.getElementById('cleardest').onclick = () => { dest = null; writeDest(); renderDest(); };
-      wireSim();
+      const cs = document.getElementById('clearsim');
+      if (cs) cs.onclick = () => { simOrigin = null; writeSimOrigin(); renderDest(); };
 
       // nearest to the DESTINATION, not to me
       renderJourneys(document.getElementById('jslot'), chosen, simOrigin, simOrigin ? simOrigin.name : '');
