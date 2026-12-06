@@ -272,6 +272,19 @@
     const h = Math.sin(dLat / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin(dLon / 2) ** 2;
     return 2 * R * Math.asin(Math.sqrt(h));
   }
+
+  /* ---------- 洗手間資料（build-time 生成，見 scripts/fetch_toilets.py） ---------- */
+  let TOILETS = null, toiletsLoading = null;
+  async function loadToilets() {
+    if (TOILETS) return TOILETS;
+    if (!toiletsLoading) {
+      toiletsLoading = fetch('./data/toilets.json')
+        .then(r => r.ok ? r.json() : [])
+        .then(rows => (TOILETS = rows))
+        .catch(() => (TOILETS = []));
+    }
+    return toiletsLoading;
+  }
   function groupDist(g) {
     if (!geo) return null;
     let best = null;
@@ -1752,6 +1765,49 @@
     idleSearch();
   }
 
+  /* ---------- 洗手間（#/toilet，P8） ---------- */
+  async function renderToilets() {
+    const here = simOrigin || geo;
+    const simTag = simOrigin ? ' <span class="simtag">模擬位置</span>' : '';
+    $view.innerHTML = `<div class="backline"><button id="back">‹ 返回</button><span class="t">洗手間</span></div>
+      <div class="card"><div class="setrow"><div class="grow">
+        <div class="setlabel">${here ? '附近洗手間（按步行距離）' : '全港洗手間'}</div>
+        <div class="meta">食環署公廁 + 港鐵站洗手間${simTag} · 手動更新資料</div>
+      </div></div></div>
+      ${here ? '' : '<div class="empty">未定位 —— 開定位或者用 ?geo=lat,lon 先可以按距離排。</div>'}
+      <div id="tlist"><div class="empty">載入中…</div></div>`;
+
+    document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/saved'));
+    const rows = await loadToilets();
+    const box = document.getElementById('tlist');
+    if (!rows.length) { box.innerHTML = '<div class="empty">載入唔到洗手間資料（離線未快取？）</div>'; return; }
+
+    const all = rows.map(([name, addr, lat, lon, hours, kind]) => {
+      const m = here ? dist(here, { lat, lon }) : null;
+      return { name, addr, lat, lon, hours, kind, m };
+    }).sort((a, b) => (a.m ?? 0) - (b.m ?? 0) || a.name.localeCompare(b.name));
+
+    let list = here ? all.filter(t => t.m <= 2000).slice(0, 40) : all.slice(0, 40);
+    let note = '';
+    if (here && list.length < 5) {                       // fallback：附近太少就出最近 10 個
+      list = all.slice(0, 10);
+      note = '<div class="meta" style="padding:4px 16px 8px">2 公里內少於 5 個，以下係最近嘅 10 個</div>';
+    }
+    if (!list.length) { box.innerHTML = '<div class="empty">搵唔到洗手間資料。</div>'; return; }
+
+    box.innerHTML = note + `<div class="group">${list.map(t => `
+      <div class="hit pairhit">
+        <button class="t linkish" data-lat="${t.lat}" data-lon="${t.lon}">
+          <div class="n">${t.kind === 'MTR' ? '🚇 ' : ''}${esc(t.name)}${t.m != null ? ` <span class="dist">${walkLabel({ m: t.m })}</span>` : ''}</div>
+          <div class="s">${esc(t.addr)}${t.hours ? ' · ' + esc(t.hours) : ''}</div>
+        </button>
+        <a class="mapbtn" href="https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lon}&travelmode=walking" target="_blank" rel="noopener">路線</a>
+      </div>`).join('')}</div>`;
+    box.querySelectorAll('[data-lat]').forEach(btn => btn.onclick = () => {
+      window.open(`https://www.google.com/maps/search/?api=1&query=${btn.dataset.lat},${btn.dataset.lon}`, '_blank', 'noopener');
+    });
+  }
+
   /* ---------- search ---------- */
   const HIST_KEY = 'buseta.hist.v1';
   const readHist = () => { try { return JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); } catch { return []; } };
@@ -2208,6 +2264,7 @@
     ['P5', '路線規劃（地址→落車站）'],
     ['P6', '設定'],
     ['P7', '路線自測'],
+    ['P8', '洗手間（附近公廁／港鐵站）'],
   ];
   const setPid = id => { const el = document.getElementById('pid'); if (el) el.textContent = id; };
   const showVer = () => { const el = document.getElementById('ver'); if (el) el.textContent = BUILD; };
@@ -2343,6 +2400,7 @@
     else if (h.startsWith('#/search')) { setPid('P2'); renderSearch(); }
     else if (h.startsWith('#/settings')) { setPid('P6'); renderSettings(); }
     else if (h.startsWith('#/dest')) { setPid('P5'); setTab('dest'); renderDest(); }
+    else if (h.startsWith('#/toilet')) { setPid('P8'); setTab('toilet'); renderToilets(); }
     else { setPid('P1'); renderSaved(); }
   }
 
@@ -2351,7 +2409,7 @@
   }
 
   document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
-    location.hash = ({ search: '#/search', dest: '#/dest' })[b.dataset.tab] || '#/saved';
+    location.hash = ({ search: '#/search', dest: '#/dest', toilet: '#/toilet' })[b.dataset.tab] || '#/saved';
   });
 
   $view.addEventListener('click', e => {

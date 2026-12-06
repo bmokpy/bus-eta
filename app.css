@@ -318,6 +318,8 @@ body{
 .tripcard .setlabel{font-size:14px}
 .tripcard .meta{font-size:11.5px;margin-top:1px}
 .tripcard .meta.simtag{color:#d33;font-weight:600}
+/* P8 洗手間：模擬位置紅字（同 P5） */
+.meta .simtag{color:#d33;font-weight:600}
 /* P5 終點附近嘅站：收窄行高 */
 #dout .pairhit{padding:0}
 #dout .pairhit .t{padding:6px 12px}

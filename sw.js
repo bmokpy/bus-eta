@@ -1,7 +1,7 @@
 const SHELL = 'buseta-shell-v127';
 const RUNTIME = 'buseta-runtime-v127';
 const SHELL_FILES = ['./', './index.html', './app.css', './app.js', './lib/fare.js', './manifest.webmanifest',
-  './icons/icon-192.png', './icons/icon-512.png', './data/index.json'];
+  './icons/icon-192.png', './icons/icon-512.png', './data/index.json', './data/toilets.json'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(SHELL).then(c => c.addAll(SHELL_FILES)).then(() => self.skipWaiting()));

@@ -159,8 +159,20 @@ header 右上齒輪 → `#/settings`，設定存 `buseta.prefs.v1`：
 - **P4** 路線頁（站序）
 - **P5** 去邊度（地址 → 落車站）
 - **P6** 設定
+- **P7** 路線自測
+- **P8** 洗手間（附近公廁／港鐵站）
 
 設定頁底部有同樣嘅對照表。
+
+## 洗手間（P8）
+
+底部第 4 個 tab「洗手間」：食環署（FEHD）公廁 + 港鐵站內洗手間，按步行距離排序（2 km 內最多 40 個；少於 5 個就 fallback 顯示最近 10 個），每行有 Google Maps 步行「路線」掣。資料係**手動更新嘅快照**：
+
+```bash
+python3 scripts/fetch_toilets.py   # 約 2 分鐘（第一次要逐站 Nominatim geocode）
+```
+
+FEHD 域名冇 CORS，所以一定要 build-time 轉做 `data/toilets.json`（~85 KB，已加入 `sw.js` precache 可離線）。Geocode 結果 cache 喺 `scripts/.cache/nominatim.json`，重跑唔會再打 Nominatim；發現某站座標錯就手改 cache 再重跑。
 
 ## 測試模式：模擬位置
 
