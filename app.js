@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v87';
+  const BUILD = 'v88';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -770,6 +770,9 @@
     const board = new Map(), alight = new Map();
     nearMe.forEach(([, g], n) => { const w = bw[n]; if (w && w.m <= 1600) board.set(`${g.co}|${g.name}`, { g, w }); });
     nearDest.forEach(([, g], n) => { const w = aw[n]; if (w && w.m <= 2000) alight.set(`${g.co}|${g.name}`, { g, w }); });
+    window.__plan = { board: board.size, alight: alight.size, nearMe: nearMe.length, nearDest: nearDest.length,
+      bw: bw.map(x => x && Math.round(x.m)), aw: aw.map(x => x && Math.round(x.m)),
+      names: nearMe.map(([, g]) => g.name + '@' + g.lat.toFixed(4) + ',' + g.lon.toFixed(4)) };
     if (!board.size || !alight.size) return { direct: [], transfer: [] };
 
     const night = new Date().getHours() < 5 || new Date().getHours() >= 23;
@@ -871,7 +874,58 @@
     const kept = transfer.filter(j => !j.tWalk || j.tWalk.m <= 600);   // >600 m isn't really one interchange
     kept.forEach(j => { j.score += (j.tWalk ? j.tWalk.m * 1.5 : 0); });
     kept.sort((x, y) => x.score - y.score);
-    return { direct: uniq, transfer: kept.slice(0, 8) };
+
+    /* ---- two interchanges: A → C → B ---- */
+    const triples = [];
+    for (const r of usable) {
+      const fPos = [], bPos = [];
+      for (let n = 0; n < r.p.length; n++) {
+        const k = gkey(r.p[n]);
+        if (fwd.has(k)) fPos.push({ n, k });
+        if (back.has(k)) bPos.push({ n, k });
+      }
+      if (!fPos.length || !bPos.length) continue;
+      for (const f of fPos) for (const b of bPos) {
+        if (b.n <= f.n + 1) continue;
+        for (const A of fwd.get(f.k)) for (const B of back.get(b.k)) {
+          if (A.direct || B.direct) continue;
+          if (A.r.r === B.r.r || r.r === A.r.r || r.r === B.r.r) continue;
+          const legA = A.n - A.bi, legM = b.n - f.n, legB = B.ai - B.n;
+          if (legA <= 0 || legM <= 0 || legB <= 0) continue;
+          const stops = legA + legM + legB;
+          if (stops > 70) continue;
+          const sA = A.r.p[A.n], sC1 = r.p[f.n], sC2 = r.p[b.n], sB = B.r.p[B.n];
+          const gap = (x, y) => (STOPS[x][4] && STOPS[y][4])
+            ? dist({ lat: STOPS[x][4], lon: STOPS[x][5] }, { lat: STOPS[y][4], lon: STOPS[y][5] }) * 1.15
+            : 60;
+          const t1Walk = x => x <= 15 ? 0 : x;
+          const w1 = t1Walk(sA === sC1 ? 0 : gap(sA, sC1));
+          const w2 = t1Walk(sC2 === sB ? 0 : gap(sC2, sB));
+          if (w1 > 500 || w2 > 500) continue;
+          // rank by an actual time estimate, not by stop count (which favours silly express chains)
+          // letter-suffixed variants (263C, 252S…) serve fewer stops and often have no ETA feed
+          const odd = n => /[A-Z]$/.test(n) ? 4 : 0;
+          const st = k => ((k.split(':')[3] || '1') !== '1' ? 4 : 0);   // prefer the plain service_type
+          
+          const mins = walkMin(A.bo.w) + walkMin({ m: w1 }) + walkMin({ m: w2 }) + walkMin(B.al.w)
+            + rideEstimate(A.r, A.bi, A.n) + rideEstimate(r, f.n, b.n) + rideEstimate(B.r, B.n, B.ai)
+            + 8 + 8 + odd(A.r.r) + odd(r.r) + odd(B.r.r) + st(A.r.k) + st(r.k) + st(B.r.k);
+          triples.push({
+            a: A, mid: { r, bi: f.n, ai: b.n }, b: B,
+            t1: f.k, t2: b.k, stops, w1, w2, sA, sC1, sC2, sB, score: mins,
+          });
+        }
+      }
+    }
+    triples.sort((x, y) => x.score - y.score);
+    const seen3 = new Set(), triple = [];
+    for (const j of triples) {
+      const k = `${j.a.r.r}|${j.mid.r.r}|${j.b.r.r}`;
+      if (seen3.has(k)) continue;
+      seen3.add(k); triple.push(j);
+      if (triple.length === 8) break;
+    }
+    return { direct: uniq, transfer: kept.slice(0, 8), triple };
   }
 
   /** Next bus for a route at a stop: { ok:true, wait } | { ok:false } | { ok:null } when unknown */
@@ -898,6 +952,20 @@
       .filter(m => m > -0.5)
       .sort((a, b) => a - b);
     return waits.length ? { ok: true, waits: waits.map(m => Math.max(0, Math.round(m))) } : { ok: false };
+  }
+
+  /** When every known ETA leaves before you get there, guess the next one from the observed headway. */
+  function headwayWait(waits, arrive) {
+    const w = (waits || []).filter(x => x != null).sort((a, b) => a - b);
+    if (w.length < 2 || arrive == null) return null;
+    const diffs = [];
+    for (let i = 1; i < w.length; i++) diffs.push(w[i] - w[i - 1]);
+    const hw = Math.max(6, Math.round(diffs.reduce((a, b) => a + b, 0) / diffs.length));
+    const last = w[w.length - 1];
+    if (arrive <= last + 1) return null;
+    const k = Math.max(1, Math.ceil((arrive - last) / hw));
+    const m = Math.round(last + k * hw - arrive);
+    return m > hw + 2 ? null : m;                      // don't pretend when the gap is huge
   }
 
   /** Driving time between two stop positions: highway hops fast, city hops slow. */
@@ -946,6 +1014,7 @@
     const items = [
       ...plan.direct.map(j => ({ kind: 'direct', j })),
       ...plan.transfer.map(j => ({ kind: 'transfer', j })),
+      ...(plan.triple || []).map(j => ({ kind: 'triple', j })),
     ];
     if (!items.length) {
       slot.innerHTML = '<div class="notice">附近 1.5 公里內冇直達或一轉車嘅路線，試下用「附近」睇有咩車搭。</div>';
@@ -955,13 +1024,31 @@
     slot.innerHTML = '<div class="notice">查緊班次同計時間…</div>';
     const judge = async it => {
       const j = it.j;
-      let a, b = null;
+      let a, b = null, c = null;
       if (it.kind === 'direct') a = await nextBus(j.bo.g, j.r.r);
-      else {
+      else if (it.kind === 'transfer') {
         a = await nextBus(j.a.bo.g, j.a.r.r);
         if (a.ok !== false) b = await nextBus(j.tGroup || STOP_GROUP[j.bStop], j.b.r.r);
+      } else {
+        // exact platform first, then the merged stop group (same name, all platforms)
+        const one = i => ({ co: STOPS[i][0], name: STOPS[i][2], members: [i], key: `one|${i}` });
+        const at = async (i, route) => {
+          const seen = [];
+          let best = { ok: false };
+          for (const g of [one(i), STOP_GROUP[i]]) {
+            if (!g || seen.includes(g.key)) continue;
+            seen.push(g.key);
+            const r = await nextBus(g, route);
+            if (r && r.ok === true) return r;
+            if (!r || r.ok == null) best = { ok: null };
+          }
+          return best;
+        };
+        a = await nextBus(j.a.bo.g, j.a.r.r);
+        if (a.ok !== false) b = await at(j.mid.r.p[j.mid.bi], j.mid.r.r);
+        if (b && b.ok !== false) c = await at(j.b.r.p[j.b.n], j.b.r.r);
       }
-      return { ...it, a, b };
+      return { ...it, a, b, c };
     };
     let res;
     try {
@@ -972,7 +1059,23 @@
     } catch { res = items.map(it => ({ ...it, a: { ok: null }, b: null })); }
 
     const judged = res.map(x => {
-      const j = x.j, a = x.a || { ok: null }, b = x.b;
+      const j = x.j, a = x.a || { ok: null }, b = x.b, c = x.c;
+      if (x.kind === 'triple') {
+        const live = a.ok === false || (b && b.ok === false) || (c && c.ok === false) ? false
+          : (a.ok === null || (b && b.ok === null) || (c && c.ok === null) ? null : true);
+        return {
+          ...x, live, a, b, c,
+          wIn: j.a.bo.w, wOut: j.b.al.w,
+          walkIn: walkMin(j.a.bo.w), walkOut: walkMin(j.b.al.w),
+          tWalkM: walkMin({ m: (j.w1 || 0) + (j.w2 || 0) }),
+          tW1: Math.max(0, Math.round((j.w1 || 0) / (Number(prefs.walkSpeed) * 60))),
+          tW2: Math.max(0, Math.round((j.w2 || 0) / (Number(prefs.walkSpeed) * 60))),
+          w1: j.w1 || 0, w2: j.w2 || 0,
+          rideA: rideEstimate(j.a.r, j.a.bi, j.a.n),
+          rideM: rideEstimate(j.mid.r, j.mid.bi, j.mid.ai),
+          rideB: rideEstimate(j.b.r, j.b.n, j.b.ai),
+        };
+      }
       const live = a.ok === false || (b && b.ok === false) ? false : (a.ok === null || (b && b.ok === null) ? null : true);
       const wIn = x.kind === 'direct' ? j.bo.w : j.a.bo.w;
       const wOut = x.kind === 'direct' ? j.al.w : j.b.al.w;
@@ -988,6 +1091,27 @@
     if (!slot.isConnected) return;
 
     const measure = x => {
+      if (x.kind === 'triple') {
+        const waitA = pickWait(x.a && x.a.waits, x.walkIn);
+        const boardA = x.walkIn + (waitA ?? 5);
+        const alightA = boardA + x.rideA;
+        const arrive1 = alightA + x.tW1;
+        const wM = pickWait(x.b && x.b.waits, arrive1);
+        const hwM = wM == null ? headwayWait(x.b && x.b.waits, arrive1) : null;
+        const waitM = wM != null ? wM : (hwM != null ? hwM : null);
+        const estM = wM == null && hwM != null;
+        const boardM = arrive1 + (waitM ?? 8);
+        const alightM = boardM + x.rideM;
+        const arrive2 = alightM + x.tW2;
+        const wB = pickWait(x.c && x.c.waits, arrive2);
+        const hwB = wB == null ? headwayWait(x.c && x.c.waits, arrive2) : null;
+        const waitB = wB != null ? wB : (hwB != null ? hwB : null);
+        const estB = wB == null && hwB != null;
+        const boardB = arrive2 + (waitB ?? 8);
+        const alightB = boardB + x.rideB;
+        const destAt = alightB + x.walkOut;
+        return { waitA, boardAt: boardA, alightAt: alightA, waitM, estM, boardM, alightM, waitB, estB, boardB, alightB, destAt, total: destAt };
+      }
       const waitA = pickWait(x.a && x.a.waits, x.walkIn);
       const boardAt = x.walkIn + (waitA ?? 5);
       const alightAt = boardAt + x.rideA;
@@ -1029,6 +1153,18 @@
         parts.push(step(m.boardAt, markBadge(j.r), `上車：${esc(j.bo.g.name)}${kindTag(j.r)}`, waitA));
         parts.push(step(m.alightAt, markDot, `落車：${esc(STOPS[j.r.p[j.a]][2])}`,
           `車程約 <b data-ride="a">${x.rideA}</b> 分鐘`));
+        parts.push(step(m.destAt, markDot, `到達：再行 ${fmtDist(x.wOut ? x.wOut.m : 0)}`, walkTimeText(x.wOut)));
+      } else if (x.kind === 'triple') {
+        const wait = (v, est) => v == null ? '班次未確認' : `到站後約等 ${v} 分鐘${est ? '（按班距估）' : ''}`;
+        parts.push(walk(0, x.wIn));
+        parts.push(step(m.boardAt, markBadge(j.a.r), `上車：${esc(j.a.bo.g.name)}${kindTag(j.a.r)}`, wait(m.waitA)));
+        parts.push(step(m.alightAt, markDot, `落車：${esc(STOPS[j.sA][2])}`, `車程約 <b data-ride="a">${x.rideA}</b> 分鐘`));
+        parts.push(step(m.alightAt, markDot, `轉車：行 ${fmtDist(x.w1)}（去下一月台）`, x.tW1 ? `約 ${x.tW1} 分鐘` : ''));
+        parts.push(step(m.boardM, markBadge(j.mid.r), `上車：${esc(STOPS[j.sC1][2])}${kindTag(j.mid.r)}`, wait(m.waitM, m.estM)));
+        parts.push(step(m.alightM, markDot, `落車：${esc(STOPS[j.sC2][2])}`, `車程約 <b data-ride="m">${x.rideM}</b> 分鐘`));
+        parts.push(step(m.alightM, markDot, `轉車：行 ${fmtDist(x.w2)}（去下一月台）`, x.tW2 ? `約 ${x.tW2} 分鐘` : ''));
+        parts.push(step(m.boardB, markBadge(j.b.r), `上車：${esc(STOPS[j.sB][2])}${kindTag(j.b.r)}`, wait(m.waitB, m.estB)));
+        parts.push(step(m.alightB, markDot, `落車：${esc(STOPS[j.b.r.p[j.b.ai]][2])}`, `車程約 <b data-ride="c">${x.rideB}</b> 分鐘`));
         parts.push(step(m.destAt, markDot, `到達：再行 ${fmtDist(x.wOut ? x.wOut.m : 0)}`, walkTimeText(x.wOut)));
       } else {
         const sameStop = j.aStop === j.bStop || (j.tWalk && j.tWalk.m < 40);
@@ -1072,6 +1208,13 @@
 
     const skeleton = (x, bad, i) => {
       const j = x.j;
+      if (x.kind === 'triple') {
+        return `<button class="jcard${bad ? ' off' : ''}" data-i="${i}" data-rk="${esc(j.a.r.k)}" data-st="${j.a.r.p[j.a.n]}"
+          data-route-a="" data-route-b="" data-fare-a="" data-fare-b="">
+          <div class="jhead"><span class="jbig">…<em>分鐘</em></span><span class="jarrive"></span><span class="chips"></span>
+          ${bad ? '<span class="offtag">而家冇班次</span>' : ''}</div>
+          <div class="jsteps"></div></button>`;
+      }
       const rk = x.kind === 'direct' ? j.r.k : j.b.r.k;
       const st = x.kind === 'direct' ? j.r.p[j.a] : j.b.r.p[j.b.ai];
       const routeA = x.kind === 'direct' ? j.r.k : j.a.r.k;
@@ -1103,6 +1246,10 @@
       html += '<div class="sec-title big">轉一次車</div><div class="jlist" id="jlist-transfer">'
         + on.filter(x => x.kind === 'transfer').map((x, i) => skeleton(x, false, 100 + i)).join('') + '</div>';
     }
+    if (on.some(x => x.kind === 'triple')) {
+      html += '<div class="sec-title big">轉兩次車</div><div class="jlist" id="jlist-triple">'
+        + on.filter(x => x.kind === 'triple').map((x, i) => skeleton(x, false, 300 + i)).join('') + '</div>';
+    }
     if (!on.length) html += '<div class="notice">而家冇一條全程都開緊嘅方案，下面係時段限定嘅選擇。</div>';
     if (off.length) {
       html += '<div class="sec-title big">而家冇班次（時段限定，唔好用）</div><div class="jlist" id="jlist-off">'
@@ -1114,6 +1261,7 @@
     const byIndex = new Map();
     on.filter(x => x.kind === 'direct').forEach((x, i) => byIndex.set(i, { x, bad: false }));
     on.filter(x => x.kind === 'transfer').forEach((x, i) => byIndex.set(100 + i, { x, bad: false }));
+    on.filter(x => x.kind === 'triple').forEach((x, i) => byIndex.set(300 + i, { x, bad: false }));
     off.forEach((x, i) => byIndex.set(200 + i, { x, bad: true }));
 
     slot.querySelectorAll('.jcard').forEach(card => {
