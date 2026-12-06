@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v101';
+  const BUILD = 'v102';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -2247,6 +2247,14 @@
       groupCache.clear(); jsonCache.clear();
       if (kind === 'stop') { const g = GROUP_BY_KEY.get(key); if (g) await loadGroupRows(g); }
       else if (kind === 'route') { durCache.clear(); route(); }
+      else if (h.startsWith('#/dest')) {
+        // 去邊度：即刻重算旅程時間（唔重載成頁，保留你打緊嘅字）
+        const slot = document.getElementById('jslot');
+        if (slot && dest) {
+          rowsCache.clear();                       // 攞最新一班車
+          renderJourneys(slot, dest, simOrigin, simOrigin ? simOrigin.name : '');
+        } else renderDest();
+      }
       else if (!h.startsWith('#/search')) await refreshAll();
       else {
         const pos = await getPosition();
