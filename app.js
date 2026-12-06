@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v125';
+  const BUILD = 'v126';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1565,11 +1565,11 @@
       <div class="card">
         <div class="setrow">
           <div class="grow"><div class="setlabel">目的地</div>
-            <div class="meta">${dest ? esc(dest.name) + ' · 用嚟計落車站同步行距離' : '未設定 —— 撳「去邊度」搜尋地址'}</div></div>
+            <div class="meta">${dest ? esc(dest.name) + ' · 用嚟計落車站同步行距離' : '未設定 —— 撳「路線規劃」搜尋地址'}</div></div>
           <a class="pill" href="#/dest">${dest ? '更改' : '設定'}</a>
         </div>
         <div class="setrow"><div class="grow"><div class="setlabel">自動更新</div>
-          <div class="meta">我嘅站／班次每 15 秒更新一次</div></div></div>
+          <div class="meta">我的最愛／班次每 15 秒更新一次</div></div></div>
         <div class="setrow"><div class="grow">
           <div class="setlabel">頁面編號</div>
           <div class="meta">${PAGE_IDS.map(([id, name]) => `<b>${id}</b> ${esc(name)}`).join('　·　')}</div>
@@ -1626,7 +1626,7 @@
   /* ---------- destination view ---------- */
   function renderDest() {
     $view.innerHTML = `
-      <div class="backline"><button id="back">‹ 返回</button><span class="t">去邊度</span></div>
+      <div class="backline"><button id="back">‹ 返回</button><span class="t">路線規劃</span></div>
       <div class="searchbox">
         <input id="dq" type="search" placeholder="地址（例：三陂坊 荃灣）｜測試：[荔景] 掃管笏" autocomplete="off" enterkeyhint="search">
       </div>
@@ -2188,11 +2188,11 @@
   }
 
   const PAGE_IDS = [
-    ['P1', '我嘅站（首頁／收藏）'],
+    ['P1', '我的最愛（首頁／收藏）'],
     ['P2', '搜尋'],
     ['P3', '車站頁'],
     ['P4', '路線頁（站序）'],
-    ['P5', '去邊度（地址→落車站）'],
+    ['P5', '路線規劃（地址→落車站）'],
     ['P6', '設定'],
     ['P7', '路線自測'],
   ];
