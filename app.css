@@ -267,3 +267,23 @@ body{
 .jbig{white-space:nowrap}
 .jarrive{white-space:nowrap}
 .jhead .chips{flex-wrap:wrap;justify-content:flex-end}
+.numinput{width:78px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card);
+  color:var(--ink);font:inherit;font-size:15px;text-align:center;font-variant-numeric:tabular-nums}
+.simcard{background:#fff6d8;border-color:#efd9a6}
+.simcard .setlabel{color:#b3261e}
+.simcard .meta{color:#a3473f}
+.simcard .pill{background:#fff;color:#b3261e;border-color:#e7b7b3}
+@media (prefers-color-scheme: dark){
+  .simcard{background:#3a2c10;border-color:#6b5320}
+  .simcard .setlabel{color:#ffb4a8}
+  .simcard .meta{color:#e6b3aa}
+}
+.jsteps::before{left:89px}
+/* rail lives inside the marker column: cannot overlap the clock column at any font size */
+.jsteps::before{display:none!important}
+.jstep{grid-template-columns:56px 40px 1fr!important;column-gap:10px}
+.jmark{position:relative;z-index:1}
+.jmark::before{content:'';position:absolute;left:50%;transform:translateX(-50%);top:-5px;bottom:-5px;
+  width:2px;background:var(--accent);opacity:.25;border-radius:2px;z-index:-1}
+.jstep:first-child .jmark::before{top:5px}
+.jstep:last-child .jmark::before{bottom:5px}

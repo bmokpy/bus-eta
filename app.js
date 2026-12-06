@@ -12,14 +12,14 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v77';
+  const BUILD = 'v79';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
   let STOPS = [], ROUTES = [], ROUTE_BY_KEY = new Map(), STOP_ROUTES = [];
   let GROUPS = [], GROUP_BY_KEY = new Map(), STOP_GROUP = [];
   let saved = [], geo = null, timer = null, seq = 0;
-  const PREF_DEFAULTS = { groupDirs: true, weather: true, swapTrip: true, showFare: true };
+  const PREF_DEFAULTS = { groupDirs: true, weather: true, swapTrip: true, showFare: true, walkSpeed: 0.5 };
   let prefs = { ...PREF_DEFAULTS };
 
   function readPrefs() {
@@ -910,7 +910,11 @@
     }
     return Math.max(2, Math.round(m));
   }
-  const walkMin = w => (w ? Math.max(1, Math.round(w.m / 72)) : 0);
+  const walkMin = w => {
+    if (!w) return 0;
+    const ms = Number(prefs.walkSpeed) > 0 ? Number(prefs.walkSpeed) : 0.5;   // metres per second
+    return Math.max(1, Math.round(w.m / (ms * 60)));
+  };
 
   const clockOf = mins => new Date(Date.now() + mins * 60000)
     .toLocaleTimeString('zh-HK', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Hong_Kong' });
@@ -1014,7 +1018,8 @@
       const j = x.j;
       const parts = [];
       const waitA = bad ? '' : (m.waitA == null ? '班次未知' : `等 ${m.waitA} 分鐘`);
-      const walk = (at, w, extra) => step(at, markDot, '步行', `${walkLabel(w)}${extra ? ' · ' + extra : ''}`);
+      const walk = (at, w, extra) => step(at, markDot, `步行：${fmtDist(w ? w.m : 0)}`,
+        `${walkTimeText(w)}${extra ? ' · ' + extra : ''}`);
 
       if (x.kind === 'direct') {
         parts.push(walk(0, x.wIn));
@@ -1157,9 +1162,8 @@
   const gmapWalk = (a, b) =>
     `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lon}&destination=${b.lat},${b.lon}&travelmode=walking`;
 
-  const walkLabel = w => w
-    ? `${fmtDist(w.m)} / 約 ${Math.max(1, Math.round(w.s / 60))} 分鐘${w.est ? '（估算）' : ''}`
-    : '—';
+  const walkLabel = w => w ? `${fmtDist(w.m)} / 約 ${walkMin(w)} 分鐘${w.est ? '（估算）' : ''}` : '—';
+  const walkTimeText = w => w ? `約 ${walkMin(w)} 分鐘${w.est ? '（估算）' : ''}` : '';
 
   /* ---------- settings ---------- */
   function renderSettings() {
@@ -1174,6 +1178,11 @@
         ${row('groupDirs', '同一路線合併', '同一路線嘅唔同方向／站合併成一組')}
         ${row('swapTrip', '站名排前', '我嘅班次入面，站名做主行、目的地做副行（熄咗就相反）')}
         ${row('showFare', '顯示車費', '路線頁同旅程卡顯示九巴分段車費（成人八達通上車票價）')}
+        <div class="setrow">
+          <div class="grow"><div class="setlabel">步行速度</div>
+            <div class="meta">米／秒，用嚟計步行時間（預設 0.5，行得快可以調高）</div></div>
+          <input id="walkspeed" class="numinput" type="number" inputmode="decimal" step="0.05" min="0.2" max="2" value="${Number(prefs.walkSpeed) || 0.5}">
+        </div>
       </div>
       <div class="card">
         <div class="setrow">
@@ -1193,8 +1202,15 @@
         </div>
       </div>`;
     document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/saved'));
+    const wsIn = document.getElementById('walkspeed');
+    if (wsIn) wsIn.onchange = () => {
+      const v = Math.min(2, Math.max(0.2, Number(wsIn.value) || 0.5));
+      prefs.walkSpeed = v;
+      wsIn.value = v;
+      writePrefs();
+    };
 
-    const simBar = () => simOrigin ? `<div class="card"><div class="setrow"><div class="grow">
+    const simBar = () => simOrigin ? `<div class="card simcard"><div class="setrow"><div class="grow">
           <div class="setlabel">模擬位置（測試模式）</div>
           <div class="meta">${esc(simOrigin.name)} · ${simOrigin.lat.toFixed(4)}, ${simOrigin.lon.toFixed(4)} · 唔會用你實際位置</div>
         </div><button class="pill" id="clearsim">清除</button></div></div>` : '';
@@ -1216,7 +1232,7 @@
     const out = document.getElementById('dout');
     document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/saved'));
 
-    const simBar = () => simOrigin ? `<div class="card"><div class="setrow"><div class="grow">
+    const simBar = () => simOrigin ? `<div class="card simcard"><div class="setrow"><div class="grow">
           <div class="setlabel">模擬位置（測試模式）</div>
           <div class="meta">${esc(simOrigin.name)} · ${simOrigin.lat.toFixed(4)}, ${simOrigin.lon.toFixed(4)} · 唔會用你實際位置</div>
         </div><button class="pill" id="clearsim">清除</button></div></div>` : '';
