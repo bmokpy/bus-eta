@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v109';
+  const BUILD = 'v110';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1212,9 +1212,10 @@
           rideB: rideEstimate(j.b.r, j.b.n, j.b.ai),
         };
       }
+      // 首程一定要有實時班次；轉車程「未確認」都照顯示（ok:null），只有明確冇服務（ok:false）才唔要
       const live = x.kind === 'direct'
         ? !special && a.ok === true
-        : !special && a.ok === true && b && b.ok === true;
+        : !special && a.ok === true && (!b || b.ok !== false);
       const wIn = x.kind === 'direct' ? j.bo.w : j.a.bo.w;
       const wOut = x.kind === 'direct' ? j.al.w : j.b.al.w;
       const rideA = x.kind === 'direct' ? rideEstimate(j.r, j.b, j.a) : rideEstimate(j.a.r, j.a.bi, j.a.n);
@@ -1395,17 +1396,8 @@
       </button>`;
     };
 
-    let on = judged.filter(x => x.live === true).sort((x, y) => measure(x).total - measure(y).total);
-    let off = judged.filter(x => x.live !== true).sort((x, y) => measure(x).total - measure(y).total);
-    // 任何一程「班次未確認」都唔算現成方案
-    const unconfirmed = x => {
-      const m = measure(x);
-      return m.waitA == null
-        || (x.kind !== 'direct' && m.waitB == null)
-        || (x.kind === 'triple' && m.waitM == null);
-    };
-    const moved = on.filter(unconfirmed);
-    if (moved.length) { on = on.filter(x => !unconfirmed(x)); off = [...off, ...moved].sort((x, y) => measure(x).total - measure(y).total); }
+    const on = judged.filter(x => x.live === true).sort((x, y) => measure(x).total - measure(y).total);
+    const off = [];                                   // 唔顯示而家冇班次嘅方案
 
     // sections in fastest-first order, so a quicker two-transfer plan isn't buried under a slow one-transfer
     const SECS = [
@@ -1421,11 +1413,7 @@
       html += `<div class="sec-title big">${sec.label}</div><div class="jlist" id="${sec.id}">`
         + sec.rows.map((x, i) => skeleton(x, false, sec.base + i)).join('') + '</div>';
     }
-    if (!on.length) html += '<div class="notice">而家冇一條全程都開緊嘅方案，下面係時段限定嘅選擇。</div>';
-    if (off.length) {
-      html += '<div class="sec-title big">而家冇班次（時段限定，唔好用）</div><div class="jlist" id="jlist-off">'
-        + off.map((x, i) => skeleton(x, true, 200 + i)).join('') + '</div>';
-    }
+    if (!on.length) html += '<div class="notice">而家冇任何現成班次；等一陣再撳更新，或者用「附近」睇其他路線。</div>';
     slot.innerHTML = html;
 
     const all = [...on.filter(x => x.kind === 'direct'), ...on.filter(x => x.kind === 'transfer'), ...off];
