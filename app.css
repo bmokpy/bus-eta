@@ -293,3 +293,12 @@ body{
 .sec-title.big{font-size:18px;margin:22px 0 12px}
 
 .sec-title.big{font-size:18.5px;letter-spacing:.2px}
+/* 5px breathing space around each marker on the rail */
+.jmark::before{top:calc(100% + 5px)!important;bottom:auto!important;height:calc(100% + 4px)!important}
+.jstep:last-child .jmark::before{display:none}
+/* one continuous rail, centred on the markers, 5px clear of the card edges */
+.jmark::before{display:none!important}
+.jsteps::before{display:block!important;left:94px!important;top:20px!important;bottom:20px!important;
+  width:2px;background:var(--accent);opacity:.25;border-radius:2px}
+/* 5px clear gap where the rail meets each marker */
+.jmark .dot{box-shadow:0 0 0 5px var(--card)}
