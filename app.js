@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v97';
+  const BUILD = 'v98';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -828,8 +828,14 @@
     const nearDest = GROUPS.filter(g => g.lat).map(g => [dist(destPt, { lat: g.lat, lon: g.lon }), g])
       .sort((a, b) => a[0] - b[0]).slice(0, 8);
 
-    const bw = await mapLimit(nearMe, 2, ([, g]) => walkRoute(origin, { lat: g.lat, lon: g.lon }));
-    const aw = await mapLimit(nearDest, 2, ([, g]) => walkRoute({ lat: g.lat, lon: g.lon }, destPt));
+    // walking routes are the slow part; cap the whole batch and fall back to a straight-line detour
+    const walkBatch = async (from, list) => {
+      const run = mapLimit(list, 6, ([, g]) => walkRoute(from, { lat: g.lat, lon: g.lon }));
+      const res = await Promise.race([run, new Promise(r => setTimeout(() => r(null), 6500))]);
+      return res || list.map(([, g]) => ({ m: dist(from, { lat: g.lat, lon: g.lon }) * 1.35, s: 0, est: true }));
+    };
+    const bw = await walkBatch(origin, nearMe);
+    const aw = await walkBatch(destPt, nearDest);
 
     const board = new Map(), alight = new Map();
     nearMe.forEach(([, g], n) => { const w = bw[n]; if (w && w.m <= 1600) board.set(`${g.co}|${g.name}`, { g, w }); });
@@ -927,7 +933,7 @@
     /* how far you actually walk between the two platforms at the interchange —
        same stop = 0, close by = straight line, otherwise ask the walking router */
     const pt = i => ({ lat: STOPS[i][4], lon: STOPS[i][5] });
-    await mapLimit(transfer, 3, async j => {
+    const tRun = mapLimit(transfer, 6, async j => {
       const A = pt(j.aStop), B = pt(j.bStop);
       if (!A.lat || !B.lat) { j.tWalk = null; return j; }
       const straight = dist(A, B);
@@ -935,6 +941,13 @@
       else if (straight < 120) j.tWalk = { m: straight * 1.15, s: straight * 1.15 / 1.25, est: true };
       else j.tWalk = await walkRoute(A, B);
       return j;
+    });
+    await Promise.race([tRun, new Promise(r => setTimeout(r, 6000))]);
+    transfer.forEach(j => {
+      if (!j.tWalk) {
+        const A = pt(j.aStop), B = pt(j.bStop);
+        j.tWalk = (A.lat && B.lat) ? { m: dist(A, B) * 1.15, s: 0, est: true } : null;
+      }
     });
     const kept = transfer.filter(j => !j.tWalk || j.tWalk.m <= 600);   // >600 m isn't really one interchange
     kept.forEach(j => { j.score += (j.tWalk ? j.tWalk.m * 1.5 : 0); });
