@@ -289,3 +289,7 @@ body{
 .jstep:last-child .jmark::before{bottom:5px}
 .sec-title.big{font-size:15.5px;font-weight:800;color:var(--ink);letter-spacing:0;margin:20px 0 10px}
 .jstep{grid-template-columns:56px 38px 1fr!important;column-gap:6px}
+.jtime{text-align:right;padding-right:2px}
+.sec-title.big{font-size:18px;margin:22px 0 12px}
+
+.sec-title.big{font-size:18.5px;letter-spacing:.2px}

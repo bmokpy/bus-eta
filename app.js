@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v83';
+  const BUILD = 'v84';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1020,7 +1020,7 @@
     const stepsFor = (x, m, bad) => {
       const j = x.j;
       const parts = [];
-      const waitA = bad ? '' : (m.waitA == null ? '班次未知' : `等 ${m.waitA} 分鐘`);
+      const waitA = bad ? '' : (m.waitA == null ? '班次未確認' : `到站後約等 ${m.waitA} 分鐘`);
       const walk = (at, w, extra) => step(at, markDot, `步行：${fmtDist(w ? w.m : 0)}`,
         `${walkTimeText(w)}${extra ? ' · ' + extra : ''}`);
 
@@ -1036,13 +1036,13 @@
         const tTitle = sameStop ? '轉車：原站上車'
           : (boardName === offName ? '轉車：附近月台' : `轉車：${esc(boardName)}`);
         const waitB = bad ? '' : (m.waitB == null ? '轉車後班次未確認'
-          : m.waitBEst ? `到站後約等 ${m.waitB} 分鐘（按班距估）` : `到站後等 ${m.waitB} 分鐘`);
+          : `到站後約等 ${m.waitB} 分鐘${m.waitBEst ? '（按班距估）' : ''}`);
 
         parts.push(walk(0, x.wIn));
         parts.push(step(m.boardAt, markBadge(j.a.r), `上車：${esc(j.a.bo.g.name)}${kindTag(j.a.r)}`, waitA));
         parts.push(step(m.alightAt, markDot, `落車：${esc(offName)}`, `車程約 <b data-ride="a">${x.rideA}</b> 分鐘`));
         parts.push(step(m.alightAt, markDot,
-          sameStop ? tTitle : `${tTitle}（行 ${fmtDist(j.tWalk.m)}）`,
+          sameStop ? tTitle : `轉車：行 ${fmtDist(j.tWalk.m)}（去下一月台）`,
           sameStop ? '' : walkTimeText(j.tWalk)));
         parts.push(step(m.alightAt + x.tWalkM + (m.waitB ?? 0), markBadge(j.b.r), `上車：${esc(boardName)}`, waitB));
         parts.push(step(m.alightB, markDot, `落車：${esc(STOPS[j.b.r.p[j.b.ai]][2])}`,
