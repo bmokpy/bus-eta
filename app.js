@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v110';
+  const BUILD = 'v111';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -107,13 +107,13 @@
   };
   /** Next bus at a stop: 400 m pocket → exact platform → same-name group (a missing platform
    *  must not read as "no service"). */
-  async function busAt(i, route) {
+  async function busAt(i, route, dir) {
     const seen = new Set();
     let unknown = false;
     for (const g of [clusterGroup(i), STOP_GROUP[i], { co: STOPS[i][0], name: STOPS[i][2], members: [i], key: 'one|' + i }]) {
       if (!g || seen.has(g.key)) continue;
       seen.add(g.key);
-      const r = await nextBus(g, route);
+      const r = await nextBus(g, route, dir);
       if (r && r.ok === true) return r;
       if (!r || r.ok == null) unknown = true;
     }
@@ -961,10 +961,10 @@
     two.sort((x, y) => x.score - y.score);
     const seenT = new Set(), transfer = [];
     for (const j of two) {
-      const k = `${j.a.r.r}|${j.b.r.r}`;
+      const k = `${j.a.r.r}|${j.a.r.s || ''}|${j.b.r.r}|${j.b.r.s || ''}`;
       if (seenT.has(k)) continue;
       seenT.add(k); transfer.push(j);
-      if (transfer.length === 14) break;
+      if (transfer.length === 24) break;
     }
 
     /* how far you actually walk between the two platforms at the interchange —
@@ -1050,7 +1050,7 @@
     }
     return triple;
     };
-    return { direct: uniq, transfer: kept.slice(0, 8), buildTriples };
+    return { direct: uniq, transfer: kept.slice(0, 24), buildTriples };
   }
 
   /** Next bus for a route at a stop: { ok:true, wait } | { ok:false } | { ok:null } when unknown */
@@ -1065,11 +1065,11 @@
   }
 
   /** Next bus for a route at a stop: { ok:true, wait } | { ok:false } | { ok:null } when unknown */
-  async function nextBus(g, routeNo) {
+  async function nextBus(g, routeNo, dir) {
     if (!g) return { ok: null };
     const rows = await rowsFor(g);
     if (!rows.length) return { ok: null };
-    const r = rows.find(x => x.route === routeNo);
+    const r = dir ? rows.find(x => x.route === routeNo && x.dir === dir) : rows.find(x => x.route === routeNo);
     if (!r) return { ok: false };
     const waits = (r.etas || [])
       .filter(e => e.eta)
@@ -1157,10 +1157,10 @@
     const judge = async it => {
       const j = it.j;
       let a, b = null, c = null;
-      if (it.kind === 'direct') a = await busAt(j.r.p[j.b], j.r.r);
+      if (it.kind === 'direct') a = await busAt(j.r.p[j.b], j.r.r, j.r.b);
       else if (it.kind === 'transfer') {
-        a = await busAt(j.a.r.p[j.a.bi], j.a.r.r);
-        if (a.ok !== false) b = await busAt(j.bStop, j.b.r.r);
+        a = await busAt(j.a.r.p[j.a.bi], j.a.r.r, j.a.r.b);
+        if (a.ok !== false) b = await busAt(j.bStop, j.b.r.r, j.b.r.b);
       } else {
         // exact platform first, then the merged stop group (same name, all platforms)
         const one = i => ({ co: STOPS[i][0], name: STOPS[i][2], members: [i], key: `one|${i}` });
@@ -2138,7 +2138,8 @@
     if (/\dR$/i.test(n) || /^R\d/i.test(n)) return { k: 'special', label: '賽馬/特別' };
     if (/^P[A-Z]?\d/i.test(n)) return { k: 'special', label: '特別路線' };   // P960/PB4 等貴價特別線
     if (/[PS]$/i.test(n)) return { k: 'peak', label: '繁忙時間' };
-    if (r.co === 'K' && r.s && String(r.s) !== '1') return { k: 'special', label: '特別班次' };
+    // KMB service_type 2/3/4… 係短途/循環班次，唔係「特別線」：唔可以用嚟封鎖方案，交返 ETA 判斷
+    if (r.co === 'K' && r.s && String(r.s) !== '1') return { k: 'regular', label: '' };
     return { k: 'regular', label: '' };
   }
   const kindTag = r => { const t = routeKind(r).label; return t ? ` <span class="ktag">${esc(t)}</span>` : ''; };
@@ -2181,10 +2182,12 @@
           const regularDirect = plan.direct.filter(j => routeKind(j.r).k === 'regular');
           if (regularDirect.length) row.why = `應該只靠轉車，但有 ${regularDirect.length} 條常規直達（${regularDirect.map(j => j.r.r).join('/')}）`;
           else if (!plan.transfer.length) row.why = '冇轉車路線';
-          else for (const j of plan.transfer.slice(0, 6)) {
-            const a = await busAt(j.a.r.p[j.a.bi], j.a.r.r);
+          // 同 UI 完全一樣嘅判斷：首程要有實時班次，轉車程只要唔係「明確冇服務」就當未確認照顯示
+          else for (const j of plan.transfer) {
+            const a = await busAt(j.a.r.p[j.a.bi], j.a.r.r, j.a.r.b);
             if (!a.ok) continue;
-            if ((await busAt(j.bStop, j.b.r.r)).ok) { row.live = true; break; }
+            const b = await busAt(j.bStop, j.b.r.r, j.b.r.b);
+            if (!b || b.ok !== false) { row.live = true; row.pick = j.a.r.r + '→' + j.b.r.r; break; }
           }
         }
         row.ok = !row.why;
