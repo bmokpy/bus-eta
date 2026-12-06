@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v94';
+  const BUILD = 'v96';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -880,7 +880,7 @@
           if (board.has(gkey(r.p[n]))) continue;   // don't "transfer" where you got on
           if (!fwd.has(k)) fwd.set(k, []);
           const arr = fwd.get(k);
-          if (arr.length < 12) arr.push({ r, n, bo, direct, bi });
+          if (arr.length < 6) arr.push({ r, n, bo, direct, bi });
         }
       }
       if (ai >= 0) {
@@ -890,7 +890,7 @@
           if (alight.has(gkey(r.p[n]))) continue;  // don't "transfer" where you get off
           if (!back.has(k)) back.set(k, []);
           const arr = back.get(k);
-          if (arr.length < 12) arr.push({ r, n, al, ai, direct });
+          if (arr.length < 6) arr.push({ r, n, al, ai, direct });
         }
       }
     }
@@ -950,13 +950,14 @@
         if (back.has(k)) bPos.push({ n, k });
       }
       if (!fPos.length || !bPos.length) continue;
+      let pairs = 0;
       for (const f of fPos) for (const b of bPos) {
         if (b.n <= f.n + 1) continue;
-        for (const A of fwd.get(f.k)) for (const B of back.get(b.k)) {
+        if (++pairs > 8) break;
+        for (const A of fwd.get(f.k).slice(0, 3)) for (const B of back.get(b.k).slice(0, 3)) {
           if (A.direct || B.direct) continue;
           if (A.r.r === B.r.r || r.r === A.r.r || r.r === B.r.r) continue;
-          // 任何一程唔係常規路線（通宵/賽馬/繁忙/特別班次），成條方案唔要
-          if (routeKind(A.r).k !== 'regular' || routeKind(r).k !== 'regular' || routeKind(B.r).k !== 'regular') continue;
+          // 任何一程唔係常規路線：保留但唔會當「現成方案」——最後一定放去「而家冇班次」
           const legA = A.n - A.bi, legM = b.n - f.n, legB = B.ai - B.n;
           if (legA <= 0 || legM <= 0 || legB <= 0) continue;
           const stops = legA + legM + legB;
@@ -977,6 +978,7 @@
           const mins = walkMin(A.bo.w) + walkMin({ m: w1 }) + walkMin({ m: w2 }) + walkMin(B.al.w)
             + rideEstimate(A.r, A.bi, A.n) + rideEstimate(r, f.n, b.n) + rideEstimate(B.r, B.n, B.ai)
             + 8 + 8 + odd(A.r.r) + odd(r.r) + odd(B.r.r) + st(A.r.k) + st(r.k) + st(B.r.k);
+          if (triples.length > 120) break;
           triples.push({
             a: A, mid: { r, bi: f.n, ai: b.n }, b: B,
             t1: f.k, t2: b.k, stops, w1, w2, sA, sC1, sC2, sB, score: mins,
@@ -1075,7 +1077,7 @@
         planJourneys(destPt, origin),
         new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 20000)),
       ]);
-    } catch { plan = { direct: [], transfer: [] }; }
+    } catch (e) { window.__planErr = String((e && e.stack) || e); plan = { direct: [], transfer: [] }; }
     if (!slot.isConnected) return;
 
     const base = [
@@ -1128,9 +1130,12 @@
 
     const toJudged = x => {
       const j = x.j, a = x.a || { ok: null }, b = x.b, c = x.c;
+      const legKinds = x.kind === 'direct' ? [j.r]
+        : x.kind === 'transfer' ? [j.a.r, j.b.r]
+        : [j.a.r, j.mid.r, j.b.r];
+      const special = legKinds.some(r => routeKind(r).k !== 'regular');
       if (x.kind === 'triple') {
-        const live = a.ok === false ? false
-          : (a.ok === null || (b && b.ok === null) || (c && c.ok === null) ? null : true);
+        const live = !special && a.ok === true && b && b.ok === true && c && c.ok === true;
         return {
           ...x, live, a, b, c,
           wIn: j.a.bo.w, wOut: j.b.al.w,
@@ -1144,7 +1149,9 @@
           rideB: rideEstimate(j.b.r, j.b.n, j.b.ai),
         };
       }
-      const live = a.ok === false || (b && b.ok === false) ? false : (a.ok === null || (b && b.ok === null) ? null : true);
+      const live = x.kind === 'direct'
+        ? !special && a.ok === true
+        : !special && a.ok === true && b && b.ok === true;
       const wIn = x.kind === 'direct' ? j.bo.w : j.a.bo.w;
       const wOut = x.kind === 'direct' ? j.al.w : j.b.al.w;
       const rideA = x.kind === 'direct' ? rideEstimate(j.r, j.b, j.a) : rideEstimate(j.a.r, j.a.bi, j.a.n);
@@ -1162,12 +1169,15 @@
       : x.walkIn + x.rideA + x.tWalkM + x.rideB + x.walkOut + 16;
     let res = await judgeAll(base);
     let judged = res.map(toJudged);
-    const avail = judged.filter(x => x.live !== false);
-    const bestAvail = avail.length ? Math.min(...avail.map(est)) : Infinity;
+    const avail = judged.filter(x => x.live === true);
+    const availTransfer = avail.filter(x => x.kind === 'transfer');
+    const directTimes = avail.filter(x => x.kind === 'direct').map(est);
+    const bestDirect = directTimes.length ? Math.min(...directTimes) : Infinity;
     const bestTriple = (plan.triple || []).length ? Math.min(...plan.triple.map(j => j.score)) : Infinity;
-    // two-transfer plans only matter when nothing is running, or when they beat the best
-    // one-transfer option by a clear margin (a 170-minute airport detour shouldn't hide them)
-    if (tripleItems().length && (!avail.length || bestTriple + 10 < bestAvail)) {
+    // 有一轉車有班次就一律唔出轉兩次車；但若轉兩次車快過直達車，照出
+    const showTriple = plan.triple && plan.triple.length &&
+      ((!avail.length) || (!availTransfer.length && bestTriple + 10 < bestDirect));
+    if (showTriple) {
       slot.innerHTML = '<div class="notice">' + (avail.length ? '比較緊轉兩次車…' : '冇現成班次，搵緊轉兩次車…') + '</div>';
       res = res.concat(await judgeAll(tripleItems()));
       judged = res.map(toJudged);
@@ -1322,8 +1332,17 @@
       </button>`;
     };
 
-    const on = judged.filter(x => x.live !== false).sort((x, y) => measure(x).total - measure(y).total);
-    const off = judged.filter(x => x.live === false).sort((x, y) => measure(x).total - measure(y).total);
+    let on = judged.filter(x => x.live === true).sort((x, y) => measure(x).total - measure(y).total);
+    let off = judged.filter(x => x.live !== true).sort((x, y) => measure(x).total - measure(y).total);
+    // 任何一程「班次未確認」都唔算現成方案
+    const unconfirmed = x => {
+      const m = measure(x);
+      return m.waitA == null
+        || (x.kind !== 'direct' && m.waitB == null)
+        || (x.kind === 'triple' && m.waitM == null);
+    };
+    const moved = on.filter(unconfirmed);
+    if (moved.length) { on = on.filter(x => !unconfirmed(x)); off = [...off, ...moved].sort((x, y) => measure(x).total - measure(y).total); }
 
     // sections in fastest-first order, so a quicker two-transfer plan isn't buried under a slow one-transfer
     const SECS = [
