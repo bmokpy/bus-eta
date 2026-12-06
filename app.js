@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v103';
+  const BUILD = 'v105';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -688,11 +688,25 @@
       if (g.name.replace(/\s+/g, '').startsWith(k)) hits.push(g);
     }
     if (hits.length < 2) return null;                 // one stop isn't a place name
-    hits.sort((a, b) => dist(a, bias) - dist(b, bias));
-    const top = hits.slice(0, 8);
+    // a district name matches stops all over the map (荃灣 = 30 stops); take the busiest
+    // 400 m pocket instead of the average, which would land in the middle of nowhere
+    const cells = new Map();
+    for (const g of hits) {
+      const k = `${Math.floor(g.lat / 0.0045)},${Math.floor(g.lon / 0.0045)}`;
+      if (!cells.has(k)) cells.set(k, []);
+      cells.get(k).push(g);
+    }
+    let best = null;
+    for (const list of cells.values()) {
+      const d = Math.min(...list.map(g => dist(g, bias)));
+      if (!best || list.length > best.list.length || (list.length === best.list.length && d < best.d)) {
+        best = { list, d };
+      }
+    }
+    const top = best.list.slice(0, 8);
     return {
       name: `${q}（附近 ${hits.length} 個站）`,
-      detail: '由巴士站名定位',
+      detail: '由巴士站名定位 · 最密嗰一帶',
       lat: top.reduce((s, g) => s + g.lat, 0) / top.length,
       lon: top.reduce((s, g) => s + g.lon, 0) / top.length,
       type: 'locality',
@@ -836,11 +850,10 @@
     // walking routes are the slow part; cap the whole batch and fall back to a straight-line detour
     const walkBatch = async (from, list) => {
       const run = mapLimit(list, 6, ([, g]) => walkRoute(from, { lat: g.lat, lon: g.lon }));
-      const res = await Promise.race([run, new Promise(r => setTimeout(() => r(null), 6500))]);
+      const res = await Promise.race([run, new Promise(r => setTimeout(() => r(null), 5000))]);
       return res || list.map(([, g]) => ({ m: dist(from, { lat: g.lat, lon: g.lon }) * 1.35, s: 0, est: true }));
     };
-    const bw = await walkBatch(origin, nearMe);
-    const aw = await walkBatch(destPt, nearDest);
+    const [bw, aw] = await Promise.all([walkBatch(origin, nearMe), walkBatch(destPt, nearDest)]);
 
     const board = new Map(), alight = new Map();
     nearMe.forEach(([, g], n) => { const w = bw[n]; if (w && w.m <= 1600) board.set(`${g.co}|${g.name}`, { g, w }); });
@@ -947,7 +960,7 @@
       else j.tWalk = await walkRoute(A, B);
       return j;
     });
-    await Promise.race([tRun, new Promise(r => setTimeout(r, 6000))]);
+    await Promise.race([tRun, new Promise(r => setTimeout(r, 5000))]);
     transfer.forEach(j => {
       if (!j.tWalk) {
         const A = pt(j.aStop), B = pt(j.bStop);
@@ -1099,7 +1112,7 @@
     try {
       plan = await Promise.race([
         planJourneys(destPt, origin),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 20000)),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 28000)),
       ]);
     } catch (e) { window.__planErr = String((e && e.stack) || e); plan = { direct: [], transfer: [] }; }
     if (!slot.isConnected) return;
