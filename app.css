@@ -326,3 +326,17 @@ body{
 #dout .group .pairhit + .pairhit{border-top:1px solid rgba(0,0,0,.05)}
 #dout .pairhit > .mapbtn{margin-inline-end:12px}
 #dout .pairhit > .mapbtn:last-child{margin-inline:0 12px}
+/* 主題色（只換強調色，深色模式另有較亮版本） */
+html[data-theme="blue"]{--accent:#2f6fed;--accent-soft:#e6eeff}
+html[data-theme="violet"]{--accent:#7b5cf0;--accent-soft:#ece7ff}
+html[data-theme="green"]{--accent:#0f9d58;--accent-soft:#e2f6ea}
+html[data-theme="orange"]{--accent:#e07b18;--accent-soft:#fdf0e0}
+html[data-theme="rose"]{--accent:#d6336c;--accent-soft:#fde8f0}
+@media (prefers-color-scheme: dark){
+  html[data-theme="blue"]{--accent:#7aa8ff;--accent-soft:#16233d}
+  html[data-theme="violet"]{--accent:#b4a0ff;--accent-soft:#241c3d}
+  html[data-theme="green"]{--accent:#4fce8c;--accent-soft:#122b1f}
+  html[data-theme="orange"]{--accent:#f2a55c;--accent-soft:#33200f}
+  html[data-theme="rose"]{--accent:#f2779f;--accent-soft:#331520}
+}
+select.numinput{font-size:14px;padding:6px 8px}

@@ -12,14 +12,14 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v126';
+  const BUILD = 'v127';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
   let STOPS = [], ROUTES = [], ROUTE_BY_KEY = new Map(), STOP_ROUTES = [];
   let GROUPS = [], GROUP_BY_KEY = new Map(), STOP_GROUP = [];
   let saved = [], geo = null, timer = null, seq = 0;
-  const PREF_DEFAULTS = { groupDirs: true, weather: true, swapTrip: true, showFare: true, walkSpeed: 0.5, interchangeM: 500, boardM: 1000, alightM: 1000 };
+  const PREF_DEFAULTS = { groupDirs: true, weather: true, swapTrip: true, showFare: true, walkSpeed: 0.5, interchangeM: 500, boardM: 1000, alightM: 1000, theme: 'auto' };
   let prefs = { ...PREF_DEFAULTS };
   // 機場／口岸線只可以做「目的地本身就係機場／口岸」嘅方案，唔可以做中途轉車程
   const isAirportLine = no => /^(A|E|NA)\d/i.test(String(no || '')) || /機場|口岸|港珠澳/.test(String(no || ''));
@@ -35,6 +35,7 @@
     prefs._mig1 = 1;
     writePrefs();
   }
+  document.documentElement.dataset.theme = prefs.theme || 'auto';
 
   const $view = document.getElementById('view');
   const $refresh = document.getElementById('refresh');
@@ -1539,6 +1540,12 @@
         ${row('swapTrip', '站名排前', '我嘅班次入面，站名做主行、目的地做副行（熄咗就相反）')}
         ${row('showFare', '顯示車費', '路線頁同旅程卡顯示九巴分段車費（成人八達通上車票價）')}
         <div class="setrow">
+          <div class="grow"><div class="setlabel">主題色</div>
+            <div class="meta">強調色（按鈕、路線徽章、選中狀態）；「跟隨系統」用預設青色</div></div>
+          <select id="theme" class="numinput">${[['auto','跟隨系統（青）'],['blue','藍'],['violet','紫'],['green','綠'],['orange','橙'],['rose','玫紅']]
+            .map(([v, l]) => `<option value="${v}"${(prefs.theme || 'auto') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
+        </div>
+        <div class="setrow">
           <div class="grow"><div class="setlabel">步行速度</div>
             <div class="meta">米／秒，用嚟計步行時間（預設 0.5，行得快可以調高）</div></div>
           <input id="walkspeed" class="numinput" type="number" inputmode="decimal" step="0.05" min="0.2" max="2" value="${Number(prefs.walkSpeed) || 0.5}">
@@ -1587,6 +1594,12 @@
       icIn.value = v;
       CELLS = null;                                   // rebuild the grid next time it's needed
       writePrefs();
+    };
+    const thIn = document.getElementById('theme');
+    if (thIn) thIn.onchange = () => {
+      prefs.theme = thIn.value;
+      writePrefs();
+      document.documentElement.dataset.theme = prefs.theme;
     };
     const bmIn = document.getElementById('boardm');
     if (bmIn) bmIn.onchange = () => {
