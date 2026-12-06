@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v118';
+  const BUILD = 'v119';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -971,7 +971,7 @@
     two.sort((x, y) => x.score - y.score);
     const seenT = new Set(), transfer = [];
     for (const j of two) {
-      const k = `${j.a.r.r}|${j.a.r.s || ''}|${j.b.r.r}|${j.b.r.s || ''}`;
+      const k = `${j.a.r.r}|${j.b.r.r}|${j.tName}|${j.b.al.g.name}`;
       if (seenT.has(k)) continue;
       seenT.add(k); transfer.push(j);
       if (transfer.length === 24) break;
@@ -1598,7 +1598,7 @@
       out.innerHTML = `<div class="card tripcard">
         <div class="setrow"><div class="grow">
           <div class="setlabel">起點：${esc(fromName)}</div>
-          <div class="meta">${fromTag}</div>
+          <div class="meta${simOrigin ? ' simtag' : ''}">${fromTag}</div>
         </div>${simOrigin ? '<button class="pill" id="clearsim">清除</button>' : ''}</div>
         <div class="setrow"><div class="grow">
           <div class="setlabel">目的地：${esc(chosen.name)}</div>

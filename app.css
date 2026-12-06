@@ -317,3 +317,4 @@ body{
 .tripcard .setrow{padding:8px 14px}
 .tripcard .setlabel{font-size:14px}
 .tripcard .meta{font-size:11.5px;margin-top:1px}
+.tripcard .meta.simtag{color:#d33;font-weight:600}
