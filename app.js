@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v88';
+  const BUILD = 'v89';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -502,7 +502,7 @@
     await Promise.all(cards.map(async c => {
       const g = GROUP_BY_KEY.get(c.dataset.g);
       const ul = c.querySelector('.rows');
-      if (!g) return;
+      if (!g || !ul) return;
       try {
         const rows = await groupRows(g);
         if (my !== seq) return;
@@ -1061,7 +1061,7 @@
     const judged = res.map(x => {
       const j = x.j, a = x.a || { ok: null }, b = x.b, c = x.c;
       if (x.kind === 'triple') {
-        const live = a.ok === false || (b && b.ok === false) || (c && c.ok === false) ? false
+        const live = a.ok === false ? false
           : (a.ok === null || (b && b.ok === null) || (c && c.ok === null) ? null : true);
         return {
           ...x, live, a, b, c,
