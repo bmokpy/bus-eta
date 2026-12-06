@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v108';
+  const BUILD = 'v109';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -2189,7 +2189,9 @@
             if ((await busAt(j.r.p[j.b], j.r.r)).ok) { row.live = true; break; }
           }
         } else {
-          if (plan.direct.length) row.why = `應該只靠轉車，但有 ${plan.direct.length} 條直達`;
+          // 通宵/特別線嘅「直達」唔算（例如 N252 日頭唔開），只擋常規直達
+          const regularDirect = plan.direct.filter(j => routeKind(j.r).k === 'regular');
+          if (regularDirect.length) row.why = `應該只靠轉車，但有 ${regularDirect.length} 條常規直達（${regularDirect.map(j => j.r.r).join('/')}）`;
           else if (!plan.transfer.length) row.why = '冇轉車路線';
           else for (const j of plan.transfer.slice(0, 6)) {
             const a = await busAt(j.a.r.p[j.a.bi], j.a.r.r);
