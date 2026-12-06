@@ -8,10 +8,25 @@ app.css / app.js (so GitHub Pages' 10-minute HTTP cache can never serve stale
 assets) and the service-worker cache names.
 """
 import re
+import subprocess
 import sys
 import pathlib
 
-ver = sys.argv[1].strip().lstrip('v')
+args = [a for a in sys.argv[1:] if not a.startswith('-')]
+skip_tests = '--skip-tests' in sys.argv
+ver = (args[0] if args else '').strip().lstrip('v')
+if not ver:
+    sys.exit('usage: bump_version.py <version> [--skip-tests]')
+
+if not skip_tests:
+    print('running routing tests (scripts/test_routing.py)…')
+    rc = subprocess.call([sys.executable, 'scripts/test_routing.py'],
+                         cwd=pathlib.Path(__file__).resolve().parent.parent)
+    if rc == 1:
+        sys.exit('routing tests FAILED — version NOT bumped (use --skip-tests to override)')
+    if rc == 2:
+        print('routing tests skipped (no browser here) — run #/selftest in the app before shipping')
+
 root = pathlib.Path(__file__).resolve().parent.parent
 tag = f'v{ver}'
 

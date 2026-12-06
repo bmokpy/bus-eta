@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v107';
+  const BUILD = 'v108';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -105,6 +105,21 @@
     const k = cellOf(i);
     return k ? 'P' + k : (STOP_GROUP[i] ? STOP_GROUP[i].co + '|' + STOP_GROUP[i].name : '#' + i);
   };
+  /** Next bus at a stop: 400 m pocket → exact platform → same-name group (a missing platform
+   *  must not read as "no service"). */
+  async function busAt(i, route) {
+    const seen = new Set();
+    let unknown = false;
+    for (const g of [clusterGroup(i), STOP_GROUP[i], { co: STOPS[i][0], name: STOPS[i][2], members: [i], key: 'one|' + i }]) {
+      if (!g || seen.has(g.key)) continue;
+      seen.add(g.key);
+      const r = await nextBus(g, route);
+      if (r && r.ok === true) return r;
+      if (!r || r.ok == null) unknown = true;
+    }
+    return unknown ? { ok: null } : { ok: false };
+  }
+
   /** ETA group for a stop: every platform in its 400 m cell, whatever its name or company. */
   function clusterGroup(i) {
     if (!CELLS) buildCells();
@@ -1139,19 +1154,6 @@
     }
 
     slot.innerHTML = '<div class="notice">查緊班次同計時間…</div>';
-    // try the 400 m pocket first, then the exact platform, then the same-name group
-    const busAt = async (i, route) => {
-      const seen = new Set();
-      let unknown = false;
-      for (const g of [clusterGroup(i), STOP_GROUP[i], { co: STOPS[i][0], name: STOPS[i][2], members: [i], key: 'one|' + i }]) {
-        if (!g || seen.has(g.key)) continue;
-        seen.add(g.key);
-        const r = await nextBus(g, route);
-        if (r && r.ok === true) return r;
-        if (!r || r.ok == null) unknown = true;
-      }
-      return unknown ? { ok: null } : { ok: false };
-    };
     const judge = async it => {
       const j = it.j;
       let a, b = null, c = null;
@@ -2124,6 +2126,7 @@
     ['P4', '路線頁（站序）'],
     ['P5', '去邊度（地址→落車站）'],
     ['P6', '設定'],
+    ['P7', '路線自測'],
   ];
   const setPid = id => { const el = document.getElementById('pid'); if (el) el.textContent = id; };
   const showVer = () => { const el = document.getElementById('ver'); if (el) el.textContent = BUILD; };
@@ -2152,6 +2155,87 @@
   }
   const kindTag = r => { const t = routeKind(r).label; return t ? ` <span class="ktag">${esc(t)}</span>` : ''; };
 
+  /* ---------- 路線正確性自測（P7：#/selftest） ----------------------------------
+     結構檢查（有冇直達 / 有冇轉車）係穩定嘅；「而家開唔開」取決於實時 ETA。 */
+  const TEST_CASES = [
+    { id: 1, q: '[荃灣] 屯門', expect: 'direct' },
+    { id: 2, q: '[荔景] lepont', expect: 'transfer' },
+    { id: 3, q: '[葵芳] 掃管笏路', expect: 'transfer' },
+    { id: 4, q: '[荔景] 黃金海岸', expect: 'direct' },
+  ];
+
+  async function selfTest() {
+    const out = [];
+    for (const c of TEST_CASES) {
+      const m = String(c.q).match(/^\[([^\]]+)\]\s*(.*)$/);
+      const t0 = Date.now();
+      const row = { id: c.id, q: c.q, expect: c.expect, ok: false, why: '' };
+      try {
+        const src = m ? m[1].trim() : '';
+        const dstTxt = m ? m[2].trim() : c.q;
+        const [origin] = await geocode(src);
+        const [destPt] = await geocode(dstTxt);
+        if (!origin || !destPt) { row.why = '地址搵唔到'; out.push(row); continue; }
+        row.origin = origin.name; row.dest = destPt.name;
+        const plan = await planJourneys(destPt, origin);
+        row.direct = plan.direct.length;
+        row.transfer = plan.transfer.length;
+        // 睇頭一條相關方案而家有冇班次
+        // 結構（一定有／一定冇）＝ 測試標準；「而家有冇班次」只作參考，
+        // 因為 KMB 公唔公開下一班車同時間有關，深夜成日冇。
+        if (c.expect === 'direct') {
+          if (!plan.direct.length) row.why = '冇直達路線';
+          else for (const j of plan.direct.slice(0, 5)) {
+            if ((await busAt(j.r.p[j.b], j.r.r)).ok) { row.live = true; break; }
+          }
+        } else {
+          if (plan.direct.length) row.why = `應該只靠轉車，但有 ${plan.direct.length} 條直達`;
+          else if (!plan.transfer.length) row.why = '冇轉車路線';
+          else for (const j of plan.transfer.slice(0, 6)) {
+            const a = await busAt(j.a.r.p[j.a.bi], j.a.r.r);
+            if (!a.ok) continue;
+            if ((await busAt(j.bStop, j.b.r.r)).ok) { row.live = true; break; }
+          }
+        }
+        row.ok = !row.why;
+      } catch (e) {
+        row.why = String((e && e.message) || e);
+      }
+      row.ms = Date.now() - t0;
+      out.push(row);
+    }
+    const pass = out.filter(r => r.ok).length;
+    const live = out.filter(r => r.ok && r.live).length;
+    return { at: new Date().toISOString(), pass, total: out.length, live, rows: out };
+  }
+  window.__selfTest = selfTest;
+
+  function renderSelfTest() {
+    const slot = $view;
+    slot.innerHTML = `
+      <div class="backline"><button id="back">‹ 返回</button><span class="t">路線自測</span></div>
+      <div class="card"><div class="setrow"><div class="grow">
+        <div class="setlabel">正確性測試</div>
+        <div class="meta">1&amp;4 應該有直達；2&amp;3 應該只有轉車</div></div>
+        <button class="pill" id="run">重跑</button></div></div>
+      <div id="stout" class="card"><div class="empty">跑緊…</div></div>`;
+    document.getElementById('back').onclick = () => (location.hash = '#/settings');
+    const run = async () => {
+      const box = document.getElementById('stout');
+      box.innerHTML = '<div class="empty">跑緊…（每題要查地址同班次，大約 10–20 秒）</div>';
+      const res = await selfTest();
+      window.__selftest = res;
+      box.innerHTML = `<div class="setrow"><div class="grow"><div class="setlabel">${res.pass}/${res.total} 結構正確 · ${res.live}/${res.total} 而家有班次</div>
+          <div class="meta">${esc(res.at)}</div></div></div>` +
+        res.rows.map(r => `<div class="setrow"><div class="grow">
+            <div class="setlabel">${r.ok ? '✅' : '❌'} #${r.id} ${esc(r.q)}</div>
+            <div class="meta">${r.ok ? '' : esc(r.why) + ' · '}直達 ${r.direct ?? '-'} · 轉車 ${r.transfer ?? '-'}${r.live == null ? '' : ' · ' + (r.live ? '有班次' : '冇班次')} · ${r.ms}ms</div>
+          </div></div>`).join('');
+    };
+    document.getElementById('run').onclick = run;
+    run();
+  }
+
   function route() {
     seq++;
     const h = location.hash || '#/saved';
@@ -2169,7 +2253,8 @@
       else renderRoute(arg, params.get('s') || '');
       return;
     }
-    if (h.startsWith('#/search')) { setPid('P2'); renderSearch(); }
+    if (h.startsWith('#/selftest')) { setPid('P7'); renderSelfTest(); }
+    else if (h.startsWith('#/search')) { setPid('P2'); renderSearch(); }
     else if (h.startsWith('#/settings')) { setPid('P6'); renderSettings(); }
     else if (h.startsWith('#/dest')) { setPid('P5'); renderDest(); }
     else { setPid('P1'); renderSaved(); }
