@@ -12,14 +12,14 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v100';
+  const BUILD = 'v101';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
   let STOPS = [], ROUTES = [], ROUTE_BY_KEY = new Map(), STOP_ROUTES = [];
   let GROUPS = [], GROUP_BY_KEY = new Map(), STOP_GROUP = [];
   let saved = [], geo = null, timer = null, seq = 0;
-  const PREF_DEFAULTS = { groupDirs: true, weather: true, swapTrip: true, showFare: true, walkSpeed: 0.5 };
+  const PREF_DEFAULTS = { groupDirs: true, weather: true, swapTrip: true, showFare: true, walkSpeed: 0.5, interchangeM: 500 };
   let prefs = { ...PREF_DEFAULTS };
 
   function readPrefs() {
@@ -82,10 +82,13 @@
      Stop names are a poor join key (屯門公路轉車站 vs 屯門公路轉車站(屯門方向), 九巴 vs 城巴),
      so interchanges are matched by grid cell (~400 m square) instead of by name.
      Cells are used as-is (no union-find) so a long road can't chain a whole district into one "interchange". */
-  const GCELL = 0.0036;                                   // ≈400 m
+  /** 轉車站配對半徑（米，設定可調，預設 500）→ 換算成緯度格 */
+  const gridDeg = () => Math.max(100, Math.min(1500, Number(prefs.interchangeM) || 500)) / 111320;
   const cellOf = i => {
     const s = STOPS[i];
-    return (s && s[4]) ? Math.floor(s[4] / GCELL) + ',' + Math.floor(s[5] / GCELL) : null;
+    if (!s || !s[4]) return null;
+    const c = gridDeg();
+    return Math.floor(s[4] / c) + ',' + Math.floor(s[5] / c);
   };
   let CELLS = null;
   function buildCells() {
@@ -1496,6 +1499,11 @@
             <div class="meta">米／秒，用嚟計步行時間（預設 0.5，行得快可以調高）</div></div>
           <input id="walkspeed" class="numinput" type="number" inputmode="decimal" step="0.05" min="0.2" max="2" value="${Number(prefs.walkSpeed) || 0.5}">
         </div>
+        <div class="setrow">
+          <div class="grow"><div class="setlabel">轉車站配對半徑</div>
+            <div class="meta">米（預設 500）。同一個半徑範圍內嘅月台當同一個轉車站，細啲更嚴、大啲更容易配對</div></div>
+          <input id="interchangem" class="numinput" type="number" inputmode="numeric" step="50" min="100" max="1500" value="${Number(prefs.interchangeM) || 500}">
+        </div>
       </div>
       <div class="card">
         <div class="setrow">
@@ -1515,6 +1523,14 @@
         </div>
       </div>`;
     document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/saved'));
+    const icIn = document.getElementById('interchangem');
+    if (icIn) icIn.onchange = () => {
+      const v = Math.min(1500, Math.max(100, Math.round(Number(icIn.value) || 500)));
+      prefs.interchangeM = v;
+      icIn.value = v;
+      CELLS = null;                                   // rebuild the grid next time it's needed
+      writePrefs();
+    };
     const wsIn = document.getElementById('walkspeed');
     if (wsIn) wsIn.onchange = () => {
       const v = Math.min(2, Math.max(0.2, Number(wsIn.value) || 0.5));
