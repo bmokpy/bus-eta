@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v73';
+  const BUILD = 'v74';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -897,8 +897,19 @@
     return waits.length ? { ok: true, waits: waits.map(m => Math.max(0, Math.round(m))) } : { ok: false };
   }
 
-  const MINS_PER_STOP = 1.5;              // rough in-town average, only for ranking/estimate
-  const rideMin = stops => Math.max(2, Math.round(stops * MINS_PER_STOP));
+  /** Driving time between two stop positions: highway hops fast, city hops slow. */
+  function rideEstimate(r, from, to) {
+    if (!r || from == null || to == null || to <= from) return 2;
+    let m = 0;
+    for (let n = from; n < to; n++) {
+      const a = STOPS[r.p[n]], b = STOPS[r.p[n + 1]];
+      const d = (a && b && a[4] && b[4])
+        ? dist({ lat: a[4], lon: a[5] }, { lat: b[4], lon: b[5] }) / 1000
+        : 1;
+      m += d / (d > 0.8 ? 45 : 18) * 60 + 0.3;
+    }
+    return Math.max(2, Math.round(m));
+  }
   const walkMin = w => (w ? Math.max(1, Math.round(w.m / 72)) : 0);
 
   async function renderJourneys(slot, destPt, originPt, originLabel) {
@@ -945,8 +956,8 @@
     const judged = res.map(x => {
       const j = x.j, a = x.a || { ok: null }, b = x.b;
       const live = a.ok === false || (b && b.ok === false) ? false : (a.ok === null || (b && b.ok === null) ? null : true);
-      const rideA = x.kind === 'direct' ? rideMin(j.ride) : rideMin(j.rideA);
-      const rideB = x.kind === 'direct' ? 0 : rideMin(j.rideB);
+      const rideA = x.kind === 'direct' ? rideEstimate(j.r, j.b, j.a) : rideEstimate(j.a.r, j.a.bi, j.a.n);
+      const rideB = x.kind === 'direct' ? 0 : rideEstimate(j.b.r, j.b.n, j.b.ai);
       const wIn = x.kind === 'direct' ? j.bo.w : j.a.bo.w;
       const wOut = x.kind === 'direct' ? j.al.w : j.b.al.w;
       const waitA = a.waits ? a.waits[0] : null;
@@ -1051,7 +1062,7 @@
     });
 
     // ride times and fares arrive later: refresh both, then recompute the headline total
-    [...slot.querySelectorAll('.jcard')].slice(0, 6).forEach(async card => {   // cap the extra requests
+    slot.querySelectorAll('.jcard').forEach(async card => {
       const ra = ROUTE_BY_KEY.get(card.dataset.routeA);
       const rb = card.dataset.routeB ? ROUTE_BY_KEY.get(card.dataset.routeB) : null;
       const ride = async (r, from, to) => {
