@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v111';
+  const BUILD = 'v112';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -886,8 +886,13 @@
       let b = -1;
       for (let n = 0; n < r.p.length; n++) if (board.has(gkey(r.p[n]))) { b = n; break; }
       if (b < 0) continue;
-      let a = -1;
-      for (let n = r.p.length - 1; n > b; n--) if (alight.has(gkey(r.p[n]))) { a = n; break; }
+      let a = -1, aBest = Infinity;
+      for (let n = b + 1; n < r.p.length; n++) {
+        if (!alight.has(gkey(r.p[n]))) continue;
+        const st = STOPS[r.p[n]];
+        const d = (st && st[4]) ? dist({ lat: st[4], lon: st[5] }, destPt) : Infinity;
+        if (d < aBest) { aBest = d; a = n; }
+      }
       if (a < 0) continue;
       const boW = board.get(gkey(r.p[b])), alW = alight.get(gkey(r.p[a]));
       // use the platform's own group: same-name clusters 100 m apart may not serve this route
@@ -909,8 +914,13 @@
     for (const r of usable) {
       let bi = -1;
       for (let n = 0; n < r.p.length; n++) if (board.has(gkey(r.p[n]))) { bi = n; break; }
-      let ai = -1;
-      for (let n = r.p.length - 1; n >= 0; n--) if (alight.has(gkey(r.p[n]))) { ai = n; break; }
+      let ai = -1, aiBest = Infinity;
+      for (let n = 0; n < r.p.length; n++) {
+        if (!alight.has(gkey(r.p[n]))) continue;
+        const st = STOPS[r.p[n]];
+        const d = (st && st[4]) ? dist({ lat: st[4], lon: st[5] }, destPt) : Infinity;
+        if (d < aiBest) { aiBest = d; ai = n; }
+      }
       const direct = bi >= 0 && ai > bi;          // already in the direct list, no transfer needed
       if (bi >= 0) {
         const bo = { g: STOP_GROUP[r.p[bi]], w: board.get(gkey(r.p[bi])).w };
@@ -1183,12 +1193,13 @@
       return { ...it, a, b, c };
     };
     const judgeAll = async list => {
-      try {
-        return await Promise.race([
-          mapLimit(list, 3, judge),
-          new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 12000)),
-        ]);
-      } catch { return list.map(it => ({ ...it, a: { ok: null }, b: null, c: null })); }
+      const got = new Array(list.length).fill(null);
+      await Promise.race([
+        mapLimit(list.map((_, i) => i), 3, async i => { got[i] = await judge(list[i]); }),
+        new Promise(r => setTimeout(r, 12000)),
+      ]);
+      // 超時都保留已完成嘅結果，唔會一次過變成全部「未確認」
+      return list.map((it, i) => got[i] || { ...it, a: { ok: null }, b: null, c: null });
     };
 
     const toJudged = x => {
