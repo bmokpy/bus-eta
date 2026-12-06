@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v81';
+  const BUILD = 'v83';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -783,7 +783,10 @@
       let a = -1;
       for (let n = r.p.length - 1; n > b; n--) if (alight.has(gkey(r.p[n]))) { a = n; break; }
       if (a < 0) continue;
-      const bo = board.get(gkey(r.p[b])), al = alight.get(gkey(r.p[a]));
+      const boW = board.get(gkey(r.p[b])), alW = alight.get(gkey(r.p[a]));
+      // use the platform's own group: same-name clusters 100 m apart may not serve this route
+      const bo = { g: STOP_GROUP[r.p[b]], w: boW.w };
+      const al = { g: STOP_GROUP[r.p[a]], w: alW.w };
       out.push({ r, b, a, bo, al, walk: bo.w.m + al.w.m, ride: a - b });
     }
     out.sort((x, y) => x.walk - y.walk || x.ride - y.ride);
@@ -804,7 +807,7 @@
       for (let n = r.p.length - 1; n >= 0; n--) if (alight.has(gkey(r.p[n]))) { ai = n; break; }
       const direct = bi >= 0 && ai > bi;          // already in the direct list, no transfer needed
       if (bi >= 0) {
-        const bo = board.get(gkey(r.p[bi]));
+        const bo = { g: STOP_GROUP[r.p[bi]], w: board.get(gkey(r.p[bi])).w };
         for (let n = bi; n < r.p.length; n++) {
           const k = gkey(r.p[n]);
           if (board.has(k)) continue;             // don't "transfer" where you got on
@@ -814,7 +817,7 @@
         }
       }
       if (ai >= 0) {
-        const al = alight.get(gkey(r.p[ai]));
+        const al = { g: STOP_GROUP[r.p[ai]], w: alight.get(gkey(r.p[ai])).w };
         for (let n = ai; n >= 0; n--) {
           const k = gkey(r.p[n]);
           if (alight.has(k)) continue;            // don't "transfer" where you get off
@@ -1093,15 +1096,17 @@
 
     let html = '';
     if (on.some(x => x.kind === 'direct')) {
-      html += '<div class="sec-title">一程車</div>' + on.filter(x => x.kind === 'direct').map((x, i) => skeleton(x, false, i)).join('');
+      html += '<div class="sec-title big">一程車</div><div class="jlist" id="jlist-direct">'
+        + on.filter(x => x.kind === 'direct').map((x, i) => skeleton(x, false, i)).join('') + '</div>';
     }
     if (on.some(x => x.kind === 'transfer')) {
-      html += '<div class="sec-title">轉一次車</div>' + on.filter(x => x.kind === 'transfer').map((x, i) => skeleton(x, false, 100 + i)).join('');
+      html += '<div class="sec-title big">轉一次車</div><div class="jlist" id="jlist-transfer">'
+        + on.filter(x => x.kind === 'transfer').map((x, i) => skeleton(x, false, 100 + i)).join('') + '</div>';
     }
     if (!on.length) html += '<div class="notice">而家冇一條全程都開緊嘅方案，下面係時段限定嘅選擇。</div>';
     if (off.length) {
-      html += '<div class="sec-title">而家冇班次（時段限定，唔好用）</div>'
-        + off.map((x, i) => skeleton(x, true, 200 + i)).join('');
+      html += '<div class="sec-title big">而家冇班次（時段限定，唔好用）</div><div class="jlist" id="jlist-off">'
+        + off.map((x, i) => skeleton(x, true, 200 + i)).join('') + '</div>';
     }
     slot.innerHTML = html;
 
@@ -1125,7 +1130,7 @@
     });
 
     // real ETA-derived ride times + fares arrive later; repaint the affected card
-    slot.querySelectorAll('.jcard').forEach(async card => {
+    const jobs = [...slot.querySelectorAll('.jcard')].map(card => (async () => {
       const entry = card._state;
       if (!entry) return;
       const { x, bad } = entry;
@@ -1159,6 +1164,16 @@
       const partial = (rb && !Number.isFinite(f2)) || (ra && !Number.isFinite(f1));
       const label = window.Fare.fmtFare(fare) + (partial ? '+' : '');
       head.insertAdjacentHTML('beforeend', `<span class="chips farechip"${partial ? ' title="有路段未計車費（城巴或未有資料）"' : ''}><i>${label}</i></span>`);
+    })());
+
+    // once real ride times are in, sort every list by the final total (shortest first)
+    Promise.allSettled(jobs).then(() => {
+      slot.querySelectorAll('.jlist').forEach(list => {
+        const cards = [...list.querySelectorAll('.jcard')];
+        const mins = c => parseInt((c.querySelector('.jbig') || {}).textContent || '0', 10) || 0;
+        cards.sort((a, b) => mins(a) - mins(b));
+        cards.forEach(c => list.appendChild(c));
+      });
     });
   }
 

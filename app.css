@@ -287,3 +287,5 @@ body{
   width:2px;background:var(--accent);opacity:.25;border-radius:2px;z-index:-1}
 .jstep:first-child .jmark::before{top:5px}
 .jstep:last-child .jmark::before{bottom:5px}
+.sec-title.big{font-size:15.5px;font-weight:800;color:var(--ink);letter-spacing:0;margin:20px 0 10px}
+.jstep{grid-template-columns:56px 38px 1fr!important;column-gap:6px}
