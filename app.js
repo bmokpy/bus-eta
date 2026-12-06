@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v102';
+  const BUILD = 'v103';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -826,10 +826,12 @@
     const gkey = i => (STOP_GROUP[i] ? `${STOP_GROUP[i].co}|${STOP_GROUP[i].name}` : '#' + i);
     if (!CELLS) buildCells();               // 400 m interchange pockets, built once per session
 
+    // 12 stops each end: in dense areas the 8 nearest are often one street's platforms,
+    // which hides the stop a direct route actually serves
     const nearMe = GROUPS.filter(g => g.lat).map(g => [dist(origin, { lat: g.lat, lon: g.lon }), g])
-      .sort((a, b) => a[0] - b[0]).slice(0, 8);
+      .sort((a, b) => a[0] - b[0]).slice(0, 12);
     const nearDest = GROUPS.filter(g => g.lat).map(g => [dist(destPt, { lat: g.lat, lon: g.lon }), g])
-      .sort((a, b) => a[0] - b[0]).slice(0, 8);
+      .sort((a, b) => a[0] - b[0]).slice(0, 12);
 
     // walking routes are the slow part; cap the whole batch and fall back to a straight-line detour
     const walkBatch = async (from, list) => {
