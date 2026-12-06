@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v105';
+  const BUILD = 'v107';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -927,6 +927,10 @@
         if (f.r.k === b.r.k || f.r.r === b.r.r) continue; // same bus, no point
         const rideA = f.n - f.bi, rideB = b.ai - b.n;
         if (rideA <= 0 || rideB <= 0) continue;
+        if (rideA < 2) continue;                          // 坐一兩個站就轉，冇意思
+        // the change must be away from where you started, otherwise it's just a local hop
+        const tx = STOPS[f.r.p[f.n]];
+        if (tx && tx[4] && dist(origin, { lat: tx[4], lon: tx[5] }) < 900) continue;
         const tg = STOP_GROUP[f.r.p[f.n]];
         const isBbi = /轉車站/.test(tg ? tg.name : '');   // official interchange: prefer it
         const aStop = f.r.p[f.n], bStop = b.r.p[b.n];
@@ -2141,6 +2145,7 @@
     const n = r.r || '';
     if (/^N\d/i.test(n)) return { k: 'night', label: '通宵線' };
     if (/\dR$/i.test(n) || /^R\d/i.test(n)) return { k: 'special', label: '賽馬/特別' };
+    if (/^P[A-Z]?\d/i.test(n)) return { k: 'special', label: '特別路線' };   // P960/PB4 等貴價特別線
     if (/[PS]$/i.test(n)) return { k: 'peak', label: '繁忙時間' };
     if (r.co === 'K' && r.s && String(r.s) !== '1') return { k: 'special', label: '特別班次' };
     return { k: 'regular', label: '' };
