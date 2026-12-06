@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v120';
+  const BUILD = 'v121';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1409,8 +1409,10 @@
       </button>`;
     };
 
+    // 時間差 ≤2 分鐘當平手，改比較總步行距離（避免為快 1 分鐘行多 400 米）
+    const band = x => Math.round(measure(x).total / 2);
     const onRaw = judged.filter(x => x.live === true)
-      .sort((x, y) => measure(x).total - measure(y).total || (x.walkIn + x.walkOut) - (y.walkIn + y.walkOut));
+      .sort((x, y) => band(x) - band(y) || (x.walkIn + x.walkOut) - (y.walkIn + y.walkOut));
     const seenPair = new Set();
     const on = onRaw.filter(x => {
       const j = x.j;
