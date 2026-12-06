@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v99';
+  const BUILD = 'v100';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1117,13 +1117,26 @@
     }
 
     slot.innerHTML = '<div class="notice">查緊班次同計時間…</div>';
+    // try the 400 m pocket first, then the exact platform, then the same-name group
+    const busAt = async (i, route) => {
+      const seen = new Set();
+      let unknown = false;
+      for (const g of [clusterGroup(i), STOP_GROUP[i], { co: STOPS[i][0], name: STOPS[i][2], members: [i], key: 'one|' + i }]) {
+        if (!g || seen.has(g.key)) continue;
+        seen.add(g.key);
+        const r = await nextBus(g, route);
+        if (r && r.ok === true) return r;
+        if (!r || r.ok == null) unknown = true;
+      }
+      return unknown ? { ok: null } : { ok: false };
+    };
     const judge = async it => {
       const j = it.j;
       let a, b = null, c = null;
-      if (it.kind === 'direct') a = await nextBus(clusterGroup(j.r.p[j.b]), j.r.r);
+      if (it.kind === 'direct') a = await busAt(j.r.p[j.b], j.r.r);
       else if (it.kind === 'transfer') {
-        a = await nextBus(clusterGroup(j.a.r.p[j.a.bi]), j.a.r.r);
-        if (a.ok !== false) b = await nextBus(clusterGroup(j.bStop), j.b.r.r);
+        a = await busAt(j.a.r.p[j.a.bi], j.a.r.r);
+        if (a.ok !== false) b = await busAt(j.bStop, j.b.r.r);
       } else {
         // exact platform first, then the merged stop group (same name, all platforms)
         const one = i => ({ co: STOPS[i][0], name: STOPS[i][2], members: [i], key: `one|${i}` });
