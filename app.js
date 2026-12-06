@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v96';
+  const BUILD = 'v97';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -940,7 +940,8 @@
     kept.forEach(j => { j.score += (j.tWalk ? j.tWalk.m * 1.5 : 0); });
     kept.sort((x, y) => x.score - y.score);
 
-    /* ---- two interchanges: A → C → B ---- */
+    /* ---- two interchanges: A → C → B (expensive, so computed on demand) ---- */
+    const buildTriples = () => {
     const triples = [];
     for (const r of usable) {
       const fPos = [], bPos = [];
@@ -994,7 +995,9 @@
       seen3.add(k); triple.push(j);
       if (triple.length === 8) break;
     }
-    return { direct: uniq, transfer: kept.slice(0, 8), triple };
+    return triple;
+    };
+    return { direct: uniq, transfer: kept.slice(0, 8), buildTriples };
   }
 
   /** Next bus for a route at a stop: { ok:true, wait } | { ok:false } | { ok:null } when unknown */
@@ -1084,7 +1087,14 @@
       ...plan.direct.map(j => ({ kind: 'direct', j })),
       ...plan.transfer.map(j => ({ kind: 'transfer', j })),
     ];
-    const tripleItems = () => (plan.triple || []).map(j => ({ kind: 'triple', j }));
+    let triCache = null;
+    const triples = () => {
+      if (triCache) return triCache;
+      try { triCache = (plan.buildTriples ? plan.buildTriples() : (plan.triple || [])) || []; }
+      catch { triCache = []; }
+      return triCache;
+    };
+    const tripleItems = () => triples().map(j => ({ kind: 'triple', j }));
     if (!base.length && !tripleItems().length) {
       slot.innerHTML = '<div class="notice">附近 1.5 公里內冇直達或一轉車嘅路線，試下用「附近」睇有咩車搭。</div>';
       return;
@@ -1173,9 +1183,9 @@
     const availTransfer = avail.filter(x => x.kind === 'transfer');
     const directTimes = avail.filter(x => x.kind === 'direct').map(est);
     const bestDirect = directTimes.length ? Math.min(...directTimes) : Infinity;
-    const bestTriple = (plan.triple || []).length ? Math.min(...plan.triple.map(j => j.score)) : Infinity;
+    const bestTriple = triples().length ? Math.min(...triples().map(j => j.score)) : Infinity;
     // 有一轉車有班次就一律唔出轉兩次車；但若轉兩次車快過直達車，照出
-    const showTriple = plan.triple && plan.triple.length &&
+    const showTriple = triples().length &&
       ((!avail.length) || (!availTransfer.length && bestTriple + 10 < bestDirect));
     if (showTriple) {
       slot.innerHTML = '<div class="notice">' + (avail.length ? '比較緊轉兩次車…' : '冇現成班次，搵緊轉兩次車…') + '</div>';
