@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v112';
+  const BUILD = 'v113';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1713,14 +1713,20 @@
     $view.innerHTML = `
       <div class="searchbox">
         <input id="q" type="search" placeholder="路線號 / 站名 / 兩地（例：屯門 美孚）" autocapitalize="characters" autocomplete="off" enterkeyhint="search">
-        <button class="pill" id="addr">地址</button>
+        <button class="pill" id="go">搜尋</button>
       </div>
       <div class="hist" id="hist" hidden></div>
       <div id="results"></div>`;
     const q = document.getElementById('q');
     q.oninput = () => runSearch(q.value.trim());
-    q.onkeydown = e => { if (e.key === 'Enter') { pushHist(q.value); renderHist(); } };
-    document.getElementById('addr').onclick = () => { location.hash = '#/dest'; };
+    const doSearch = () => {
+      const v = q.value.trim();
+      if (v) { pushHist(v); renderHist(); }
+      runSearch(v);
+      q.blur();
+    };
+    q.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); doSearch(); } };
+    document.getElementById('go').onclick = doSearch;
     renderHist();
     runSearch('');
     setTimeout(() => q.focus(), 60);
@@ -2247,7 +2253,7 @@
     if (h.startsWith('#/search')) setTab('search');
     else if (h.startsWith('#/saved')) setTab('saved');
     else if (h.startsWith('#/settings')) setTab(null);
-    else if (h.startsWith('#/dest')) setTab(null);
+    else if (h.startsWith('#/dest')) setTab('dest');
     if (m) {
       const [raw, qs] = m[2].split('?');
       const arg = decodeURIComponent(raw);
@@ -2260,7 +2266,7 @@
     if (h.startsWith('#/selftest')) { setPid('P7'); renderSelfTest(); }
     else if (h.startsWith('#/search')) { setPid('P2'); renderSearch(); }
     else if (h.startsWith('#/settings')) { setPid('P6'); renderSettings(); }
-    else if (h.startsWith('#/dest')) { setPid('P5'); renderDest(); }
+    else if (h.startsWith('#/dest')) { setPid('P5'); setTab('dest'); renderDest(); }
     else { setPid('P1'); renderSaved(); }
   }
 
@@ -2269,7 +2275,7 @@
   }
 
   document.querySelectorAll('.tab').forEach(b => b.onclick = () => {
-    location.hash = b.dataset.tab === 'search' ? '#/search' : '#/saved';
+    location.hash = ({ search: '#/search', dest: '#/dest' })[b.dataset.tab] || '#/saved';
   });
 
   $view.addEventListener('click', e => {
