@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v114';
+  const BUILD = 'v115';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1386,7 +1386,7 @@
           data-route-a="" data-route-b="" data-fare-a="" data-fare-b="">
           <div class="jhead"><span class="jbig">…<em>分鐘</em></span><span class="jarrive"></span><span class="chips"></span>
           ${bad ? '<span class="offtag">而家冇班次</span>' : ''}</div>
-          <div class="jsteps"></div></button>`;
+          <div class="jaddr">起點：${esc(originLabel || (geo ? "我而家位置" : "未定位"))}　→　目的地：${esc(destPt.name || "")}</div><div class="jsteps"></div></button>`;
       }
       const rk = x.kind === 'direct' ? j.r.k : j.b.r.k;
       const st = x.kind === 'direct' ? j.r.p[j.a] : j.b.r.p[j.b.ai];

@@ -306,3 +306,5 @@ body{
 .jstep{grid-template-columns:56px 48px 1fr!important;column-gap:8px}
 .jmark .badge{margin-inline:5px}
 .jsteps::before{left:102px!important}
+
+.jaddr{font-size:11.5px;color:var(--muted);line-height:1.45;padding:2px 0 8px}
