@@ -1,5 +1,5 @@
-const SHELL = 'buseta-shell-v119';
-const RUNTIME = 'buseta-runtime-v119';
+const SHELL = 'buseta-shell-v120';
+const RUNTIME = 'buseta-runtime-v120';
 const SHELL_FILES = ['./', './index.html', './app.css', './app.js', './lib/fare.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './data/index.json'];
 

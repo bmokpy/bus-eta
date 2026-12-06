@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v119';
+  const BUILD = 'v120';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -971,7 +971,7 @@
     two.sort((x, y) => x.score - y.score);
     const seenT = new Set(), transfer = [];
     for (const j of two) {
-      const k = `${j.a.r.r}|${j.b.r.r}|${j.tName}|${j.b.al.g.name}`;
+      const k = `${j.a.r.r}|${j.b.r.r}`;
       if (seenT.has(k)) continue;
       seenT.add(k); transfer.push(j);
       if (transfer.length === 24) break;
@@ -1409,7 +1409,16 @@
       </button>`;
     };
 
-    const on = judged.filter(x => x.live === true).sort((x, y) => measure(x).total - measure(y).total);
+    const onRaw = judged.filter(x => x.live === true)
+      .sort((x, y) => measure(x).total - measure(y).total || (x.walkIn + x.walkOut) - (y.walkIn + y.walkOut));
+    const seenPair = new Set();
+    const on = onRaw.filter(x => {
+      const j = x.j;
+      const key = x.kind === 'direct' ? 'd|' + j.r.r : 't|' + j.a.r.r + '|' + j.b.r.r;
+      if (seenPair.has(key)) return false;                 // 同一路線組合只留最快嗰張
+      seenPair.add(key);
+      return true;
+    });
     const off = [];                                   // 唔顯示而家冇班次嘅方案
 
     // sections in fastest-first order, so a quicker two-transfer plan isn't buried under a slow one-transfer
