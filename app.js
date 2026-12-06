@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v79';
+  const BUILD = 'v81';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1026,7 +1026,7 @@
         parts.push(step(m.boardAt, markBadge(j.r), `上車：${esc(j.bo.g.name)}${kindTag(j.r)}`, waitA));
         parts.push(step(m.alightAt, markDot, `落車：${esc(STOPS[j.r.p[j.a]][2])}`,
           `車程約 <b data-ride="a">${x.rideA}</b> 分鐘`));
-        parts.push(step(m.destAt, markDot, '到達', `再行 ${walkLabel(x.wOut)}`));
+        parts.push(step(m.destAt, markDot, `到達：再行 ${fmtDist(x.wOut ? x.wOut.m : 0)}`, walkTimeText(x.wOut)));
       } else {
         const sameStop = j.aStop === j.bStop || (j.tWalk && j.tWalk.m < 40);
         const offName = STOPS[j.aStop][2], boardName = STOPS[j.bStop][2];
@@ -1038,11 +1038,13 @@
         parts.push(walk(0, x.wIn));
         parts.push(step(m.boardAt, markBadge(j.a.r), `上車：${esc(j.a.bo.g.name)}${kindTag(j.a.r)}`, waitA));
         parts.push(step(m.alightAt, markDot, `落車：${esc(offName)}`, `車程約 <b data-ride="a">${x.rideA}</b> 分鐘`));
-        parts.push(step(m.alightAt, markDot, tTitle, sameStop ? '' : `行 ${walkLabel(j.tWalk)}`));
+        parts.push(step(m.alightAt, markDot,
+          sameStop ? tTitle : `${tTitle}（行 ${fmtDist(j.tWalk.m)}）`,
+          sameStop ? '' : walkTimeText(j.tWalk)));
         parts.push(step(m.alightAt + x.tWalkM + (m.waitB ?? 0), markBadge(j.b.r), `上車：${esc(boardName)}`, waitB));
         parts.push(step(m.alightB, markDot, `落車：${esc(STOPS[j.b.r.p[j.b.ai]][2])}`,
           `車程約 <b data-ride="b">${x.rideB}</b> 分鐘`));
-        parts.push(step(m.destAt, markDot, '到達', `再行 ${walkLabel(x.wOut)}`));
+        parts.push(step(m.destAt, markDot, `到達：再行 ${fmtDist(x.wOut ? x.wOut.m : 0)}`, walkTimeText(x.wOut)));
       }
       return parts.join('');
     };
@@ -1080,6 +1082,7 @@
           <span class="jbig">…<em>分鐘</em></span>
           <span class="jarrive"></span>
           <span class="chips"></span>
+          ${bad ? '<span class="offtag">而家冇班次</span>' : ''}
         </div>
         <div class="jsteps"></div>
       </button>`;
@@ -1162,8 +1165,8 @@
   const gmapWalk = (a, b) =>
     `https://www.google.com/maps/dir/?api=1&origin=${a.lat},${a.lon}&destination=${b.lat},${b.lon}&travelmode=walking`;
 
-  const walkLabel = w => w ? `${fmtDist(w.m)} / 約 ${walkMin(w)} 分鐘${w.est ? '（估算）' : ''}` : '—';
-  const walkTimeText = w => w ? `約 ${walkMin(w)} 分鐘${w.est ? '（估算）' : ''}` : '';
+  const walkLabel = w => w ? `${fmtDist(w.m)} / 約 ${walkMin(w)} 分鐘` : '—';
+  const walkTimeText = w => w ? `約 ${walkMin(w)} 分鐘` : '';
 
   /* ---------- settings ---------- */
   function renderSettings() {
