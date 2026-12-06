@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v98';
+  const BUILD = 'v99';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -953,8 +953,11 @@
     kept.forEach(j => { j.score += (j.tWalk ? j.tWalk.m * 1.5 : 0); });
     kept.sort((x, y) => x.score - y.score);
 
-    /* ---- two interchanges: A → C → B (expensive, so computed on demand) ---- */
+    /* ---- two interchanges: A → C → B (expensive, so computed on demand) ----
+       暫停：準確度未夠，等 Bn 再提出先開返。 */
+    const ALLOW_TRIPLE = false;
     const buildTriples = () => {
+    if (!ALLOW_TRIPLE) return [];
     const triples = [];
     for (const r of usable) {
       const fPos = [], bPos = [];
