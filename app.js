@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v129';
+  const BUILD = 'v130';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1148,6 +1148,7 @@
   }
   const walkMin = w => {
     if (!w) return 0;
+    if (w.s > 0) return Math.max(1, Math.round(w.s / 60));      // 真實步行路由時間
     const ms = Number(prefs.walkSpeed) > 0 ? Number(prefs.walkSpeed) : 1.0;   // metres per second
     return Math.max(1, Math.round(w.m / (ms * 60)));
   };
@@ -1800,10 +1801,23 @@
     }
     if (!list.length) { box.innerHTML = '<div class="empty">搵唔到洗手間資料。</div>'; return; }
 
+    if (here) {                                          // 真實步行路徑（最多 12 條，4.5 秒上限）
+      box.innerHTML = '<div class="empty">計步行路線…</div>';
+      const head = list.slice(0, 12);
+      await Promise.race([
+        mapLimit(head, 4, async t => {
+          const w = await walkRoute(here, { lat: t.lat, lon: t.lon });
+          if (w && w.m > 0) { t.m = w.m; t.s = w.s; }
+        }),
+        new Promise(r => setTimeout(r, 4500)),
+      ]);
+      list.sort((a, b) => (a.m ?? 0) - (b.m ?? 0) || a.name.localeCompare(b.name));
+    }
+
     box.innerHTML = note + `<div class="group">${list.map(t => `
       <div class="hit pairhit">
         <button class="t linkish" data-lat="${t.lat}" data-lon="${t.lon}">
-          <div class="n">${t.kind === 'MTR' ? '🚇 ' : ''}${esc(t.name)}${t.m != null ? ` <span class="dist">${walkLabel({ m: t.m })}</span>` : ''}</div>
+          <div class="n">${t.kind === 'MTR' ? '🚇 ' : ''}${esc(t.name)}${t.m != null ? ` <span class="dist">${walkLabel({ m: t.m, s: t.s || 0 })}</span>` : ''}</div>
           <div class="s">${esc(t.addr)}${/paid area/i.test(t.addr) ? ' · <b class="paidtag">收費區</b>' : (/unpaid area/i.test(t.addr) ? ' · <b class="paidtag free">非收費區</b>' : '')}${t.hours ? ' · ' + esc(t.hours) : ''}</div>
         </button>
         <a class="mapbtn" href="https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lon}&travelmode=walking" target="_blank" rel="noopener">路線</a>
