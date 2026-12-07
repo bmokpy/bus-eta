@@ -12,14 +12,14 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v128';
+  const BUILD = 'v129';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
   let STOPS = [], ROUTES = [], ROUTE_BY_KEY = new Map(), STOP_ROUTES = [];
   let GROUPS = [], GROUP_BY_KEY = new Map(), STOP_GROUP = [];
   let saved = [], geo = null, timer = null, seq = 0;
-  const PREF_DEFAULTS = { groupDirs: true, weather: true, swapTrip: true, showFare: true, walkSpeed: 0.5, interchangeM: 500, boardM: 1000, alightM: 1000, theme: 'auto' };
+  const PREF_DEFAULTS = { groupDirs: true, weather: true, swapTrip: true, showFare: true, walkSpeed: 1.0, interchangeM: 500, boardM: 1000, alightM: 1000, theme: 'auto' };
   let prefs = { ...PREF_DEFAULTS };
   // 機場／口岸線只可以做「目的地本身就係機場／口岸」嘅方案，唔可以做中途轉車程
   const isAirportLine = no => /^(A|E|NA)\d/i.test(String(no || '')) || /機場|口岸|港珠澳/.test(String(no || ''));
@@ -36,6 +36,11 @@
     writePrefs();
   }
   document.documentElement.dataset.theme = prefs.theme || 'auto';
+  if (!prefs._mig2) {                                 // 一次性：舊預設步行速度 0.5 → 1.0 m/s
+    if (Number(prefs.walkSpeed) === 0.5) prefs.walkSpeed = 1.0;
+    prefs._mig2 = 1;
+    writePrefs();
+  }
 
   const $view = document.getElementById('view');
   const $refresh = document.getElementById('refresh');
@@ -1143,7 +1148,7 @@
   }
   const walkMin = w => {
     if (!w) return 0;
-    const ms = Number(prefs.walkSpeed) > 0 ? Number(prefs.walkSpeed) : 0.5;   // metres per second
+    const ms = Number(prefs.walkSpeed) > 0 ? Number(prefs.walkSpeed) : 1.0;   // metres per second
     return Math.max(1, Math.round(w.m / (ms * 60)));
   };
 
@@ -1560,8 +1565,8 @@
         </div>
         <div class="setrow">
           <div class="grow"><div class="setlabel">步行速度</div>
-            <div class="meta">米／秒，用嚟計步行時間（預設 0.5，行得快可以調高）</div></div>
-          <input id="walkspeed" class="numinput" type="number" inputmode="decimal" step="0.05" min="0.2" max="2" value="${Number(prefs.walkSpeed) || 0.5}">
+            <div class="meta">米／秒，用嚟計步行時間（預設 1.0，行得快可以調高）</div></div>
+          <input id="walkspeed" class="numinput" type="number" inputmode="decimal" step="0.05" min="0.2" max="2" value="${Number(prefs.walkSpeed) || 1.0}">
         </div>
         <div class="setrow">
           <div class="grow"><div class="setlabel">起點 → 第一個站 步行上限</div>
@@ -1633,7 +1638,7 @@
     };
     const wsIn = document.getElementById('walkspeed');
     if (wsIn) wsIn.onchange = () => {
-      const v = Math.min(2, Math.max(0.2, Number(wsIn.value) || 0.5));
+      const v = Math.min(2, Math.max(0.2, Number(wsIn.value) || 1.0));
       prefs.walkSpeed = v;
       wsIn.value = v;
       writePrefs();
@@ -1799,7 +1804,7 @@
       <div class="hit pairhit">
         <button class="t linkish" data-lat="${t.lat}" data-lon="${t.lon}">
           <div class="n">${t.kind === 'MTR' ? '🚇 ' : ''}${esc(t.name)}${t.m != null ? ` <span class="dist">${walkLabel({ m: t.m })}</span>` : ''}</div>
-          <div class="s">${esc(t.addr)}${t.hours ? ' · ' + esc(t.hours) : ''}</div>
+          <div class="s">${esc(t.addr)}${/paid area/i.test(t.addr) ? ' · <b class="paidtag">收費區</b>' : (/unpaid area/i.test(t.addr) ? ' · <b class="paidtag free">非收費區</b>' : '')}${t.hours ? ' · ' + esc(t.hours) : ''}</div>
         </button>
         <a class="mapbtn" href="https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lon}&travelmode=walking" target="_blank" rel="noopener">路線</a>
       </div>`).join('')}</div>`;

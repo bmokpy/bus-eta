@@ -342,3 +342,5 @@ html[data-theme="rose"]{--accent:#d6336c;--accent-soft:#fde8f0}
   html[data-theme="rose"]{--accent:#f2779f;--accent-soft:#331520}
 }
 select.numinput{font-size:14px;padding:6px 8px}
+.paidtag{font-weight:600;color:#b4531a}
+.paidtag.free{color:#0a7d4f}
