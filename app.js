@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v130';
+  const BUILD = 'v131';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1773,8 +1773,8 @@
 
   /* ---------- 洗手間（#/toilet，P8） ---------- */
   async function renderToilets() {
-    const here = simOrigin || geo;
-    const simTag = simOrigin ? ' <span class="simtag">模擬位置</span>' : '';
+    const here = geo || simOrigin;          // 真 GPS 優先，模擬位置只係後備（否則會靜靜地用錯位置）
+    const simTag = (!geo && simOrigin) ? ' <span class="simtag">模擬位置</span>' : '';
     $view.innerHTML = `<div class="backline"><button id="back">‹ 返回</button><span class="t">洗手間</span></div>
       <div class="card"><div class="setrow"><div class="grow">
         <div class="setlabel">${here ? '附近洗手間（按步行距離）' : '全港洗手間'}</div>
