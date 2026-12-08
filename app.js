@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v131';
+  const BUILD = 'v132';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -30,6 +30,7 @@
     catch { prefs = { ...PREF_DEFAULTS }; }
   }
   const writePrefs = () => localStorage.setItem(PREF_KEY, JSON.stringify(prefs));
+  readPrefs();                                        // 一定要先讀，否則下面遷移會用預設覆寫用戶設定
   if (!prefs._mig1) {                                 // 一次性：舊預設 1000 → 500
     if (Number(prefs.interchangeM) === 1000) prefs.interchangeM = 500;
     prefs._mig1 = 1;
@@ -1559,9 +1560,9 @@
         ${row('swapTrip', '站名排前', '我嘅班次入面，站名做主行、目的地做副行（熄咗就相反）')}
         ${row('showFare', '顯示車費', '路線頁同旅程卡顯示九巴分段車費（成人八達通上車票價）')}
         <div class="setrow">
-          <div class="grow"><div class="setlabel">主題色</div>
-            <div class="meta">強調色（按鈕、路線徽章、選中狀態）；「跟隨系統」用預設青色</div></div>
-          <select id="theme" class="numinput">${[['auto','跟隨系統（青）'],['blue','藍'],['violet','紫'],['green','綠'],['orange','橙'],['rose','玫紅']]
+          <div class="grow"><div class="setlabel">強調色</div>
+            <div class="meta">按鈕、路線徽章、選中狀態用嘅顏色；深淺跟隨系統設定，「跟隨系統」用預設青色</div></div>
+          <select id="theme" class="numinput">${[['auto','跟隨系統'],['blue','藍'],['violet','紫'],['green','綠'],['orange','橙'],['rose','玫紅']]
             .map(([v, l]) => `<option value="${v}"${(prefs.theme || 'auto') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>
         </div>
         <div class="setrow">
