@@ -163,19 +163,38 @@ header 右上齒輪 → `#/settings`，設定存 `buseta.prefs.v1`：
 - **P5** 去邊度（地址 → 落車站）
 - **P6** 設定
 - **P7** 路線自測
-- **P8** 洗手間（附近公廁／港鐵站）
+- **P8** 附近（洗手間／持牌食肆）
 
 設定頁底部有同樣嘅對照表。
 
-## 洗手間（P8）
+## 附近（P8）
 
-底部第 4 個 tab「洗手間」：食環署（FEHD）公廁 + 港鐵站內洗手間，按步行距離排序（2 km 內最多 40 個；少於 5 個就 fallback 顯示最近 10 個），每行有 Google Maps 步行「路線」掣。資料係**手動更新嘅快照**：
+底部第 4 個 tab「附近」，頂部兩個 segment：**洗手間 ｜ 食肆**。
+
+### 洗手間
+
+食環署（FEHD）公廁 + 港鐵站內洗手間，按步行距離排序（2 km 內最多 40 個；少於 5 個就 fallback 顯示最近 10 個），每行有 Google Maps 步行「路線」掣。資料係**手動更新嘅快照**：
 
 ```bash
 python3 scripts/fetch_toilets.py   # 約 2 分鐘（第一次要逐站 Nominatim geocode）
 ```
 
 FEHD 域名冇 CORS，所以一定要 build-time 轉做 `data/toilets.json`（~85 KB，已加入 `sw.js` precache 可離線）。Geocode 結果 cache 喺 `scripts/.cache/nominatim.json`，重跑唔會再打 Nominatim；發現某站座標錯就手改 cache 再重跑。
+
+### 持牌食肆
+
+食環署食肆牌照（普通食肆 / 小食食肆 / 水上食肆），按步行距離排序；輸入店名（中／英）或地址即全港搜尋。資料同樣係**手動更新嘅快照**：
+
+```bash
+python3 scripts/fetch_restaurants.py          # 用 cache（已下載過就唔再拉）
+python3 scripts/fetch_restaurants.py --refresh # 重新由 CSDI 拉 20 MB GeoJSON
+```
+
+- 來源：CSDI（data.gov.hk 同一份 FEHD 牌照資料嘅空間版，帶座標），每次 query 都要 build-time 轉檔，因為要精簡 17,153 筆做 `data/restaurants.json`
+- 檔案：~1.9 MB raw / 655 KB gzip；放喺 `sw.js` 獨立 `buseta-food-v1` cache（**版本升級唔會重新下載**，stale-while-revalidate 更新），第一次安裝時預先下載，所以離線都開得
+- 欄位：`[店名, 地址, 類型代碼, lat, lon, tags, 英文名?]`；類型代碼 普／小／水，tags = 露天座位／卡拉OK／刺身／壽司等 FEHD INFO code
+- 限制：呢個係**牌照名冊**，冇菜系、評分、營業時間；大型商場多間鋪可能共用同一座標點；簡體輸入未支援（資料只有繁中＋英文）
+- 測試：`node --test tests/food.test.mjs`
 
 ## 測試模式：模擬位置
 

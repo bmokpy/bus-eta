@@ -1,16 +1,29 @@
-const SHELL = 'buseta-shell-v133';
-const RUNTIME = 'buseta-runtime-v133';
-const SHELL_FILES = ['./', './index.html', './app.css', './app.js', './lib/fare.js', './manifest.webmanifest',
-  './icons/icon-192.png', './icons/icon-512.png', './data/index.json', './data/toilets.json'];
+const SHELL = 'buseta-shell-v134';
+const RUNTIME = 'buseta-runtime-v134';
+// 食肆快照（data/restaurants.json，1.9 MB / 655 KB gz）放獨立 cache：
+// 只下載一次，之後每次改版都唔會重新拉；用 stale-while-revalidate 更新。
+const FOOD = 'buseta-food-v1';
+const FOOD_URL = new URL('./data/restaurants.json', self.location.href).href;
+const SHELL_FILES = ['./', './index.html', './app.css', './app.js', './lib/fare.js', './lib/food.js',
+  './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png',
+  './data/index.json', './data/toilets.json'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(SHELL).then(c => c.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const c = await caches.open(SHELL);
+    await c.addAll(SHELL_FILES);
+    const f = await caches.open(FOOD);
+    if (!(await f.match(FOOD_URL))) {
+      try { await f.add(FOOD_URL); } catch { /* offline install: 第一次開食肆頁再抓 */ }
+    }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(k => k !== SHELL && k !== RUNTIME).map(k => caches.delete(k)));
+    await Promise.all(keys.filter(k => k !== SHELL && k !== RUNTIME && k !== FOOD).map(k => caches.delete(k)));
     await self.clients.claim();
   })());
 });
@@ -31,10 +44,27 @@ async function netFirst(req) {
   }
 }
 
+/** 食肆快照：cache 先行（即時開），背景更新；離線交返 cache，完全冇就空陣列。 */
+async function foodSnapshot() {
+  const c = await caches.open(FOOD);
+  const hit = await c.match(FOOD_URL);
+  const net = fetch(new Request(FOOD_URL, { cache: 'no-store' }))
+    .then(res => { if (res && res.ok) c.put(FOOD_URL, res.clone()).catch(() => {}); return res; })
+    .catch(() => null);
+  if (hit) { net; return hit; }
+  const res = await net;
+  return res || new Response('[]', { headers: { 'Content-Type': 'application/json' } });
+}
+
 self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
+
+  if (url.href.split('?')[0] === FOOD_URL) {
+    e.respondWith(foodSnapshot());
+    return;
+  }
 
   if (req.mode === 'navigate') {
     e.respondWith((async () => {

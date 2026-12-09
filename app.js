@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v133';
+  const BUILD = 'v134';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1812,22 +1812,50 @@
     idleSearch();
   }
 
-  /* ---------- 洗手間（#/toilet，P8） ---------- */
+  /* ---------- 附近（#/toilet，P8）：洗手間 ｜ 持牌食肆 ---------- */
+  let nearTab = 'toilet';                              // 'toilet' | 'food'
+  let FOOD_ROWS = null, foodLoading = null, fqTimer = null;
+
+  async function loadFood() {
+    if (FOOD_ROWS) return FOOD_ROWS;
+    if (!foodLoading) {
+      foodLoading = fetch('./data/restaurants.json')
+        .then(r => (r.ok ? r.json() : []))
+        .then(raw => (FOOD_ROWS = (window.Food ? Food.parse(raw) : [])))
+        .catch(() => (FOOD_ROWS = []));
+    }
+    return foodLoading;
+  }
+
+  const segBar = () => `<div class="seg">
+      <button class="segbtn${nearTab === 'toilet' ? ' on' : ''}" data-seg="toilet">洗手間</button>
+      <button class="segbtn${nearTab === 'food' ? ' on' : ''}" data-seg="food">食肆</button>
+    </div>`;
+
   async function renderToilets() {
     const here = geo || simOrigin;          // 真 GPS 優先，模擬位置只係後備（否則會靜靜地用錯位置）
     const simTag = (!geo && simOrigin) ? ' <span class="simtag">模擬位置</span>' : '';
-    $view.innerHTML = `<div class="backline"><button id="back">‹ 返回</button><span class="t">洗手間</span></div>
-      <div class="card"><div class="setrow"><div class="grow">
+    $view.innerHTML = `<div class="backline"><button id="back">‹ 返回</button><span class="t">附近</span></div>
+      ${segBar()}
+      <div id="nearbody"><div class="empty">載入中…</div></div>`;
+    document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/saved'));
+    $view.querySelectorAll('[data-seg]').forEach(b => b.onclick = () => { nearTab = b.dataset.seg; renderToilets(); });
+    const body = document.getElementById('nearbody');
+    if (nearTab === 'food') return renderFood(body, here, simTag);
+    return renderToiletList(body, here, simTag);
+  }
+
+  async function renderToiletList(box, here, simTag) {
+    box.innerHTML = `<div class="card"><div class="setrow"><div class="grow">
         <div class="setlabel">${here ? '附近洗手間（按步行距離）' : '全港洗手間'}</div>
         <div class="meta">食環署公廁 + 港鐵站洗手間${simTag} · 手動更新資料</div>
       </div></div></div>
       ${here ? '' : '<div class="empty">未定位 —— 開定位或者用 ?geo=lat,lon 先可以按距離排。</div>'}
       <div id="tlist"><div class="empty">載入中…</div></div>`;
 
-    document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/saved'));
     const rows = await loadToilets();
-    const box = document.getElementById('tlist');
-    if (!rows.length) { box.innerHTML = '<div class="empty">載入唔到洗手間資料（離線未快取？）</div>'; return; }
+    const listBox = document.getElementById('tlist');
+    if (!rows.length) { listBox.innerHTML = '<div class="empty">載入唔到洗手間資料（離線未快取？）</div>'; return; }
 
     const all = rows.map(([name, addr, lat, lon, hours, kind]) => {
       const m = here ? dist(here, { lat, lon }) : null;
@@ -1840,10 +1868,10 @@
       list = all.slice(0, 10);
       note = '<div class="meta" style="padding:4px 16px 8px">2 公里內少於 5 個，以下係最近嘅 10 個</div>';
     }
-    if (!list.length) { box.innerHTML = '<div class="empty">搵唔到洗手間資料。</div>'; return; }
+    if (!list.length) { listBox.innerHTML = '<div class="empty">搵唔到洗手間資料。</div>'; return; }
 
     if (here) {                                          // 真實步行路徑（最多 12 條，4.5 秒上限）
-      box.innerHTML = '<div class="empty">計步行路線…</div>';
+      listBox.innerHTML = '<div class="empty">計步行路線…</div>';
       const head = list.slice(0, 12);
       await Promise.race([
         mapLimit(head, 4, async t => {
@@ -1855,7 +1883,7 @@
       list.sort((a, b) => (a.m ?? 0) - (b.m ?? 0) || a.name.localeCompare(b.name));
     }
 
-    box.innerHTML = note + `<div class="group">${list.map(t => `
+    listBox.innerHTML = note + `<div class="group">${list.map(t => `
       <div class="hit pairhit">
         <button class="t linkish" data-lat="${t.lat}" data-lon="${t.lon}">
           <div class="n">${t.kind === 'MTR' ? '🚇 ' : ''}${esc(t.name)}${t.m != null ? ` <span class="dist">${walkLabel({ m: t.m, s: t.s || 0 })}</span>` : ''}</div>
@@ -1863,9 +1891,67 @@
         </button>
         <a class="mapbtn" href="https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lon}&travelmode=walking" target="_blank" rel="noopener">路線</a>
       </div>`).join('')}</div>`;
-    box.querySelectorAll('[data-lat]').forEach(btn => btn.onclick = () => {
+    listBox.querySelectorAll('[data-lat]').forEach(btn => btn.onclick = () => {
       window.open(`https://www.google.com/maps/search/?api=1&query=${btn.dataset.lat},${btn.dataset.lon}`, '_blank', 'noopener');
     });
+  }
+
+  /* 持牌食肆：本機 snapshot（data/restaurants.json，食環署牌照資料）*/
+  async function renderFood(box, here, simTag) {
+    box.innerHTML = `<div class="card"><div class="setrow"><div class="grow">
+        <div class="setlabel">${here ? '附近持牌食肆' : '全港持牌食肆'}</div>
+        <div class="meta">食環署食肆牌照${simTag} · 手動更新資料</div>
+      </div></div></div>
+      <div class="searchbox"><input id="fq" type="search" placeholder="店名或地址（例：麥當勞 荃灣）" autocapitalize="off" autocomplete="off" enterkeyhint="search"></div>
+      <div id="flist"><div class="empty">載入牌照資料…</div></div>`;
+
+    const rows = await loadFood();
+    const listBox = document.getElementById('flist');
+    if (!rows.length) { listBox.innerHTML = '<div class="empty">載入唔到食肆資料（離線未快取？）</div>'; return; }
+    const q = document.getElementById('fq');
+    let seq = 0;
+
+    const paint = async term => {
+      const my = ++seq;
+      const hits = Food.rank(Food.search(rows, term), here);
+      const cap = term ? 60 : 40;
+      const shown = hits.slice(0, cap);
+      if (!shown.length) {
+        listBox.innerHTML = `<div class="empty">搵唔到「${esc(term)}」嘅持牌食肆。<br>試短啲嘅名（例：茶餐廳、McDonald）。</div>`;
+        return;
+      }
+      if (here) {                                        // 頭 12 間計真步行距離（同洗手間一致）
+        listBox.innerHTML = '<div class="empty">計步行路線…</div>';
+        await Promise.race([
+          mapLimit(shown.slice(0, 12), 4, async t => {
+            const w = await walkRoute(here, { lat: t.lat, lon: t.lon });
+            if (w && w.m > 0) { t.m = w.m; t.s = w.s; }
+          }),
+          new Promise(r => setTimeout(r, 4500)),
+        ]);
+        if (my !== seq) return;
+        shown.sort((a, b) => (a.m ?? 0) - (b.m ?? 0) || a.name.localeCompare(b.name));
+      }
+      const note = term
+        ? `搵到 ${hits.length} 間${hits.length > cap ? `，顯示最近 ${cap} 間` : ''}`
+        : `最近 ${shown.length} 間`;
+      listBox.innerHTML = `<div class="sec-title">${note}</div>`
+        + `<div class="group">${shown.map(t => `
+        <div class="hit pairhit">
+          <button class="t linkish" data-lat="${t.lat}" data-lon="${t.lon}">
+            <div class="n">${esc(t.name)}${t.m != null ? ` <span class="dist">${here ? walkLabel({ m: t.m, s: t.s || 0 }) : Food.fmtDist(t.m)}</span>` : ''}</div>
+            <div class="s fsub"><span class="ftag">${esc(Food.typeLabel(t.type) || '持牌')}</span>${Food.tagLabels(t.tags).map(x => `<span class="ftag soft">${esc(x)}</span>`).join('')}${esc(t.addr)}</div>
+          </button>
+          <a class="mapbtn" href="https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lon}&travelmode=walking" target="_blank" rel="noopener">路線</a>
+        </div>`).join('')}</div>`
+        + `<div class="hint">全港 ${rows.length.toLocaleString('en-US')} 間 · 資料：食環署食肆牌照（每日更新，app 用快照）· 牌照不代表食物質素</div>`;
+      listBox.querySelectorAll('[data-lat]').forEach(btn => btn.onclick = () => {
+        window.open(`https://www.google.com/maps/search/?api=1&query=${btn.dataset.lat},${btn.dataset.lon}`, '_blank', 'noopener');
+      });
+    };
+
+    q.oninput = () => { clearTimeout(fqTimer); fqTimer = setTimeout(() => paint(q.value), 300); };
+    await paint('');
   }
 
   /* ---------- search ---------- */
@@ -2324,7 +2410,7 @@
     ['P5', '路線規劃（地址→落車站）'],
     ['P6', '設定'],
     ['P7', '路線自測'],
-    ['P8', '洗手間（附近公廁／港鐵站）'],
+    ['P8', '附近（洗手間／持牌食肆）'],
   ];
   const setPid = id => { const el = document.getElementById('pid'); if (el) el.textContent = id; };
   const showVer = () => { const el = document.getElementById('ver'); if (el) el.textContent = BUILD; };
