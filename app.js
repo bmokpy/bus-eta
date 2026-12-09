@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v134';
+  const BUILD = 'v135';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -1812,8 +1812,8 @@
     idleSearch();
   }
 
-  /* ---------- 附近（#/toilet，P8）：洗手間 ｜ 持牌食肆 ---------- */
-  let nearTab = 'toilet';                              // 'toilet' | 'food'
+  /* ---------- 附近（#/toilet，P8）：洗手間 ｜ 持牌食肆 ｜ 泊車 ---------- */
+  let nearTab = 'toilet';                              // 'toilet' | 'food' | 'parking'
   let FOOD_ROWS = null, foodLoading = null, fqTimer = null;
 
   async function loadFood() {
@@ -1830,9 +1830,11 @@
   const segBar = () => `<div class="seg">
       <button class="segbtn${nearTab === 'toilet' ? ' on' : ''}" data-seg="toilet">洗手間</button>
       <button class="segbtn${nearTab === 'food' ? ' on' : ''}" data-seg="food">食肆</button>
+      <button class="segbtn${nearTab === 'parking' ? ' on' : ''}" data-seg="parking">泊車</button>
     </div>`;
 
   async function renderToilets() {
+    clearInterval(parkTimer); parkTimer = null;       // 離開泊車頁就唔好再 poll
     const here = geo || simOrigin;          // 真 GPS 優先，模擬位置只係後備（否則會靜靜地用錯位置）
     const simTag = (!geo && simOrigin) ? ' <span class="simtag">模擬位置</span>' : '';
     $view.innerHTML = `<div class="backline"><button id="back">‹ 返回</button><span class="t">附近</span></div>
@@ -1842,6 +1844,7 @@
     $view.querySelectorAll('[data-seg]').forEach(b => b.onclick = () => { nearTab = b.dataset.seg; renderToilets(); });
     const body = document.getElementById('nearbody');
     if (nearTab === 'food') return renderFood(body, here, simTag);
+    if (nearTab === 'parking') return renderParking(body, here, simTag);
     return renderToiletList(body, here, simTag);
   }
 
@@ -1952,6 +1955,174 @@
 
     q.oninput = () => { clearTimeout(fqTimer); fqTimer = setTimeout(() => paint(q.value), 300); };
     await paint('');
+  }
+
+  /* 泊車：本機 snapshot（data/carparks.json）+ 運輸署實時空位 feed（api.data.gov.hk，CORS *）*/
+  const PARK_VAC_URL = 'https://api.data.gov.hk/v1/carpark-info-vacancy?data=vacancy&lang=zh_TW';
+  const PARK_VEHS = [['privateCar', '私家車'], ['motorCycle', '電單車'], ['LGV', '輕型貨車']];
+  const PARK_VAC_KEY = 'buseta.parkvac.v1';
+  let PARK_ROWS = null, parkLoading = null, parkTimer = null, parkVeh = 'privateCar';
+  let parkVac = null, parkVacAt = 0, parkVacErr = false, parkWalks = null;
+
+  async function loadParks() {
+    if (PARK_ROWS) return PARK_ROWS;
+    if (!parkLoading) {
+      parkLoading = fetch('./data/carparks.json')
+        .then(r => (r.ok ? r.json() : []))
+        .then(raw => (PARK_ROWS = (window.Parking ? Parking.parse(raw) : [])))
+        .catch(() => (PARK_ROWS = []));
+    }
+    return parkLoading;
+  }
+
+  /** 實時空位：60 秒 cache，失敗就沿用上次（離線時用 localStorage 最後一份）。 */
+  async function fetchVacancy(force) {
+    if (!force && parkVac && Date.now() - parkVacAt < 45000) return parkVac;
+    try {
+      const d = await getJson(PARK_VAC_URL, 7000);
+      parkVac = Parking.index((d && d.results) || []);
+      parkVacAt = Date.now();
+      parkVacErr = false;
+      try { localStorage.setItem(PARK_VAC_KEY, JSON.stringify({ at: parkVacAt, d: parkVac })); } catch { /* quota */ }
+    } catch {
+      parkVacErr = true;
+      if (!parkVac) {
+        try {
+          const c = JSON.parse(localStorage.getItem(PARK_VAC_KEY) || 'null');
+          if (c && c.at && c.d) { parkVac = c.d; parkVacAt = c.at; }
+        } catch { /* ignore */ }
+      }
+    }
+    return parkVac;
+  }
+
+  const vacClass = { ok: 'vok', open: 'vok', full: 'vfull', closed: 'voff', unknown: 'vd', none: 'vd' };
+
+  /** 空位徽章：A=實際數目、B=只有「有／滿」、C=關閉、-1=營運商未提供 */
+  function parkBadge(p) {
+    const rec = parkVac && parkVac[p.id];
+    const v = Parking.vacancy(rec ? rec[parkVeh] : null, parkVeh === 'privateCar' ? p.spaces : null);
+    const unit = v.state === 'ok' ? (v.total ? `<span class="vtot">/${v.total}</span>` : '<span class="vtot"> 位</span>') : '';
+    const age = Parking.ageLabel(Parking.ageMin(v.at, Date.now()));
+    const tip = [v.state === 'ok' ? v.n + ' 個空位' : Parking.vacLabel(v), age].filter(Boolean).join(' · ');
+    return { v, html: `<span class="vb ${vacClass[v.state] || 'vd'}"${tip ? ` title="${esc(tip)}" aria-label="${esc(tip)}"` : ''}>${esc(Parking.vacLabel(v))}${unit}</span>` };
+  }
+
+  const parkClock = at => {
+    if (!at) return '';
+    const d = new Date(at);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  };
+
+  /** 第二行：步行時間 · 限高 · 時租 · 設施；營運商原文收費另開第三行 */
+  function parkMeta(p, here) {
+    const bits = [];
+    if (here && p.m != null) bits.push(walkLabel({ m: p.m, s: p.s || 0 }));
+    if (p.h) bits.push(`限高 ${p.h} 米`);
+    if (p.price) bits.push(`時租 $${p.price}`);
+    const fac = Parking.facLabels(p.fac);
+    if (fac.length) bits.push(fac.join(' · '));
+    return esc(bits.join(' · '));
+  }
+  const parkFee = p => (!p.price && p.fee ? (p.fee.length > 52 ? p.fee.slice(0, 52) + '…' : p.fee) : '');
+
+  async function renderParking(box, here, simTag) {
+    const vehBar = () => `<div class="seg parkveh">${PARK_VEHS.map(([k, l]) =>
+      `<button class="segbtn${parkVeh === k ? ' on' : ''}" data-veh="${k}">${l}</button>`).join('')}</div>`;
+    box.innerHTML = `<div class="card"><div class="setrow"><div class="grow">
+        <div class="setlabel">${here ? '附近' : '全港'}${Parking.VEH[parkVeh]}停車場${here ? '（按步行距離）' : ''}</div>
+        <div class="meta">運輸署開放數據 · 空位每分鐘更新${simTag}</div>
+      </div></div></div>
+      ${vehBar()}
+      <div id="plist"><div class="empty">載入停車場資料…</div></div>`;
+    box.querySelectorAll('[data-veh]').forEach(b => b.onclick = () => { parkVeh = b.dataset.veh; renderToilets(); });
+
+    const rows = await loadParks();
+    const listBox = document.getElementById('plist');
+    if (!listBox) return;
+    if (!rows.length) { listBox.innerHTML = '<div class="empty">載入唔到停車場資料（離線未快取？）</div>'; return; }
+    await fetchVacancy(false);
+    if (!parkWalks) parkWalks = new Map();
+
+    /** 呢種車有冇實時空位資料 —— 冇就唔應該出現在呢個 filter */
+    const hasVeh = p => {
+      if (!parkVac) return true;                       // 未拿到 feed：全部照列，只標「冇資料」
+      const rec = parkVac[p.id];
+      return !!(rec && Array.isArray(rec[parkVeh]) && rec[parkVeh].length);
+    };
+
+    let shown = [], seq = 0;
+
+    const paint = async () => {
+      const my = ++seq;
+      const all = Parking.rank(rows, here).filter(hasVeh);
+      const total = all.length;
+      let list = here ? all.filter(p => p.m <= 1200).slice(0, 40) : all.slice(0, 40);
+      const fallback = here && list.length < 3;
+      if (!list.length) list = all.slice(0, 10);
+      if (!list.length) {
+        listBox.innerHTML = `<div class="empty">${here ? '附近 1.2 公里內冇${Parking.VEH[parkVeh]}停車場。' : '搵唔到停車場資料。'}</div>`;
+        return;
+      }
+      list = list.map(p => ({ ...p }));
+
+      if (here) {                                        // 頭 10 個計真步行距離（同洗手間／食肆一致）
+        listBox.innerHTML = '<div class="empty">計步行路線…</div>';
+        await Promise.race([
+          mapLimit(list.slice(0, 10), 4, async p => {
+            const w = parkWalks.get(p.id) || await walkRoute(here, { lat: p.lat, lon: p.lon });
+            if (w && w.m > 0) { p.m = w.m; p.s = w.s; parkWalks.set(p.id, w); }
+          }),
+          new Promise(r => setTimeout(r, 4500)),
+        ]);
+        if (my !== seq) return;
+        list.sort((a, b) => (a.m ?? Infinity) - (b.m ?? Infinity));
+      }
+      shown = list;
+
+      const note = fallback
+        ? `1.2 公里內少過 3 個${Parking.VEH[parkVeh]}停車場，以下係最近 ${list.length} 個`
+        : (here ? `最近 ${list.length} 個${Parking.VEH[parkVeh]}停車場` : `全港 ${list.length} 個${Parking.VEH[parkVeh]}停車場`);
+      const offline = parkVacErr && !parkVac
+        ? '<div class="notice">連唔到實時空位 —— 以下只有停車場位置。</div>'
+        : '';
+      listBox.innerHTML = offline + `<div class="sec-title">${note}</div>`
+        + `<div class="group">${list.map(p => `
+        <div class="hit pairhit">
+          <button class="t linkish" data-lat="${p.lat}" data-lon="${p.lon}">
+            <div class="n">${esc(p.name)}</div>
+            <div class="s">${parkMeta(p, here)}</div>
+            ${parkFee(p) ? `<div class="s pfee" title="${esc(p.fee)}">${esc(parkFee(p))}</div>` : ''}
+          </button>
+          <span class="vbwrap" data-pid="${esc(p.id)}">${parkBadge(p).html}</span>
+          <a class="mapbtn" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}&travelmode=driving" target="_blank" rel="noopener">駕車</a>
+        </div>`).join('')}</div>`
+        + `<div class="hint" id="pfoot">${parkVac
+          ? `空位資料：${esc(parkClock(parkVacAt))} 由運輸署／數字政策辦公室開放數據取得${parkVacErr ? '（連唔到更新，顯示上次結果）' : ''}`
+          : '空位資料暫時攞唔到'} · 全港 ${total.toLocaleString('en-US')} 個${Parking.VEH[parkVeh]}停車場有實時資料 · 位置資料手動更新</div>`;
+      listBox.querySelectorAll('[data-lat]').forEach(btn => btn.onclick = () => {
+        window.open(`https://www.google.com/maps/search/?api=1&query=${btn.dataset.lat},${btn.dataset.lon}`, '_blank', 'noopener');
+      });
+    };
+
+    await paint();
+
+    // 每分鐘更新徽章（唔重繪整個列表，保留 scroll 位同算好嘅步行距離）
+    clearInterval(parkTimer);
+    parkTimer = setInterval(async () => {
+      if (nearTab !== 'parking' || document.hidden || !document.getElementById('plist')) {
+        clearInterval(parkTimer); parkTimer = null; return;
+      }
+      const before = parkVacAt;
+      await fetchVacancy(true);
+      if (parkVacAt === before) return;
+      listBox.querySelectorAll('.vbwrap').forEach(w => {
+        const p = shown.find(x => x.id === w.dataset.pid);
+        if (p) w.innerHTML = parkBadge(p).html;
+      });
+      const foot = document.getElementById('pfoot');
+      if (foot) foot.innerHTML = `空位資料：${esc(parkClock(parkVacAt))} 由運輸署／數字政策辦公室開放數據取得${parkVacErr ? '（連唔到更新，顯示上次結果）' : ''} · 位置資料手動更新`;
+    }, 60000);
   }
 
   /* ---------- search ---------- */
@@ -2410,7 +2581,7 @@
     ['P5', '路線規劃（地址→落車站）'],
     ['P6', '設定'],
     ['P7', '路線自測'],
-    ['P8', '附近（洗手間／持牌食肆）'],
+    ['P8', '附近（洗手間／持牌食肆／泊車）'],
   ];
   const setPid = id => { const el = document.getElementById('pid'); if (el) el.textContent = id; };
   const showVer = () => { const el = document.getElementById('ver'); if (el) el.textContent = BUILD; };

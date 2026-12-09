@@ -196,6 +196,22 @@ python3 scripts/fetch_restaurants.py --refresh # 重新由 CSDI 拉 20 MB GeoJSO
 - 限制：呢個係**牌照名冊**，冇菜系、評分、營業時間；大型商場多間鋪可能共用同一座標點；簡體輸入未支援（資料只有繁中＋英文）
 - 測試：`node --test tests/food.test.mjs`
 
+### 泊車
+
+運輸署／數字政策辦公室的停車場資料：位置、限高、收費文字、設施（EV 充電、傷健位、上落貨…）係**手動快照**；**實時空位**每次開頁／每分鐘向 `api.data.gov.hk/v1/carpark-info-vacancy?data=vacancy` 拿（CORS 開放，約 99 KB）。
+
+```bash
+python3 scripts/fetch_carparks.py     # 重新抓停車場基本資料
+```
+
+- 檔案：`data/carparks.json`（590 個場，115 KB raw / 26 KB gzip，已加入 `sw.js` precache）
+- 三個車種 filter：私家車（577 個場有實時數據）、電單車（85）、輕型貨車；其餘車種太少唔顯示
+- 空位徽章：`8 位`／`滿`／`有車位`／`關閉`／`未提供`；`title` 顯示「8 個空位 · 5 分鐘前更新」
+- 每 60 秒只更新徽章，唔重繪列表（保留 scroll 位同已算好嘅步行距離）
+- 離線：用 `localStorage`（`buseta.parkvac.v1`）最後一份空位，頁腳標明「連唔到更新，顯示上次結果」
+- 限制：只覆蓋 TD／DPO 合作停車場（私人場唔包）；唔係每個場每個車種都有數據（營運商可回 `-1`）；**總車位數只有 25 個場有公佈**，所以徽章多數係「剩 X 位」而唔係「X／總數」
+- 測試：`node --test tests/parking.test.mjs`
+
 ## 測試模式：模擬位置
 
 喺「去邊度」地址欄打 `[地點] 目的地`，例如 `[荔景] 掃管笏`：
