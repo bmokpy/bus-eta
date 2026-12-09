@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v132';
+  const BUILD = 'v133';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -194,12 +194,12 @@
 
   /* ---------- api ---------- */
   const jsonCache = new Map();
-  async function getJson(url) {
+  async function getJson(url, tmo = 6000) {
     const hit = jsonCache.get(url);
     if (hit && Date.now() - hit.t < 8000) return hit.d;
     for (let attempt = 0; ; attempt++) {
       try {
-        const r = await fetchTimed(url, { cache: 'no-store' }, 6000);
+        const r = await fetchTimed(url, { cache: 'no-store' }, tmo);
         if (!r.ok) throw new Error('http ' + r.status);
         const d = await r.json();
         jsonCache.set(url, { t: Date.now(), d });
@@ -730,7 +730,7 @@
       if (!g.lat || !g.lon) continue;
       if (g.name.replace(/\s+/g, '').startsWith(k)) hits.push(g);
     }
-    if (hits.length < 2) return null;                 // one stop isn't a place name
+    if (!hits.length) return null;                    // 一個站名都對唔上：交返 Photon
     // a district name matches stops all over the map (荃灣 = 30 stops); take the busiest
     // 400 m pocket instead of the average, which would land in the middle of nowhere
     const cells = new Map();
@@ -748,19 +748,18 @@
     }
     const top = best.list.slice(0, 8);
     return {
-      name: `${q}（附近 ${hits.length} 個站）`,
-      detail: '由巴士站名定位 · 最密嗰一帶',
+      name: hits.length === 1 ? top[0].name : `${q}（附近 ${hits.length} 個站）`,
+      detail: hits.length === 1 ? '巴士站名' : '由巴士站名定位 · 最密嗰一帶',
       lat: top.reduce((s, g) => s + g.lat, 0) / top.length,
       lon: top.reduce((s, g) => s + g.lon, 0) / top.length,
       type: 'locality',
     };
   }
 
-  async function geocode(q) {
+  async function geocodeRemote(q) {
     const near = geo ? `&lat=${geo.lat}&lon=${geo.lon}` : '&lat=22.32&lon=114.17';
-    const j = await getJson(`${PHOTON}?q=${encodeURIComponent(q)}&limit=6&lang=default${near}`);
-    const own = fromStops(q);
-    const out = (j.features || []).map(f => {
+    const j = await getJson(`${PHOTON}?q=${encodeURIComponent(q)}&limit=6&lang=default${near}`, 4000);
+    return (j.features || []).map(f => {
       const p = f.properties || {};
       const [lon, lat] = f.geometry.coordinates;
       const main = [p.name, p.street, p.housenumber].filter(Boolean).join(' ');
@@ -770,7 +769,21 @@
       // Hong Kong hits first (沙田 also exists in 深圳), then towns before villages:
       // 馬鞍山 must resolve to the town, not 馬鞍山村 up the hill.
       .sort((a, b) => (inHK(a) ? 0 : 1) - (inHK(b) ? 0 : 1) || GEO_RANK(a.type) - GEO_RANK(b.type));
-    return own ? [own, ...out] : out;
+  }
+
+  /** Local stop-name match first; Photon is best-effort. A Photon timeout must NOT hide
+   *  a place our own data knows (樂富, 橫頭磡 …) — it just costs the extra street hits. */
+  async function geocode(q) {
+    const own = fromStops(q);
+    try {
+      const out = await geocodeRemote(q);
+      return own ? [own, ...out] : out;             // 網上冇呢個名唔算失敗，只係少咗街名結果
+    } catch (e) {
+      if (!own) throw e;
+      const only = [own];
+      only.offline = true;
+      return only;
+    }
   }
 
   const KMB_FARE = 'https://search.kmb.hk/KMBWebSite/Function/FunctionRequest.ashx?action=getstops';
@@ -1735,8 +1748,28 @@
     };
 
     let timer2 = null;
+    let destSeq = 0;                                   // 只有最新一次輸入可以寫畫面
+
+    const hitsHtml = hits => `<div class="sec-title">地址</div><div class="group">${hits.map((h, i) => `
+            <button class="hit" data-d="${i}">
+              <span class="t"><div class="n">${esc(h.name)}</div><div class="s">${esc(h.detail || '')}</div></span>
+            </button>`).join('')}</div>`;
+    const wireHits = hits => {
+      wireSim();
+      out.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
+        dest = hits[+b.dataset.d]; dest.name = dest.name || dest.detail; writeDest(); paintWalk(dest);
+      });
+    };
+    const offlineNote = '<div class="hint">網上地址搜尋連唔到，以下係巴士站名匹配。</div>'
+      + '<div style="text-align:center;padding:0 0 14px"><button class="pill" id="retry">再試</button></div>';
+    const wireRetry = () => {
+      const b = document.getElementById('retry');
+      if (b) b.onclick = () => q.dispatchEvent(new Event('input'));
+    };
+
     q.oninput = () => {
       clearTimeout(timer2);
+      destSeq++;                                       // 慢咗返嚟嘅舊 request 一律作廢
       const term0 = q.value.trim();
       if (!term0) { idleSearch(); return; }
       const mm = term0.match(/^\[([^\]]+)\]\s*(.*)$/);
@@ -1744,27 +1777,34 @@
       const originTerm = mm ? mm[1].trim() : '';
       const term = mm ? mm[2].trim() : term0;
       timer2 = setTimeout(async () => {
-        out.innerHTML = '<div class="empty">搵地址…</div>';
+        const my = ++destSeq;
+        const own = term ? fromStops(term) : null;
+        // 本地站名資料先行：唔等 Photon，網絡死都仲有結果撳
+        if (m) out.innerHTML = '<div class="empty">搵模擬位置…</div>';
+        else if (own) { out.innerHTML = simBar() + hitsHtml([own]) + '<div class="hint">網上地址搜尋中…</div>'; wireHits([own]); }
+        else out.innerHTML = '<div class="empty">搵地址…</div>';
         try {
           if (m) {                                   // "[荔景] 掃管笏" → simulate being at 荔景
             const [oh] = await geocode(originTerm);
+            if (my !== destSeq) return;
             if (!oh) { out.innerHTML = simBar() + '<div class="empty">搵唔到模擬位置，試下加地區名。</div>'; wireSim(); return; }
             simOrigin = { name: oh.name, lat: oh.lat, lon: oh.lon };
             writeSimOrigin();
             if (!term) { out.innerHTML = simBar() + '<div class="empty">已設模擬位置，再打目的地。</div>'; wireSim(); return; }
           }
           const hits = await geocode(term);
-          if (!hits.length) { out.innerHTML = '<div class="empty">搵唔到呢個地址，試下加地區名（例：三陂坊 荃灣）。</div>'; return; }
-          out.innerHTML = simBar() + `<div class="sec-title">地址</div><div class="group">${hits.map((h, i) => `
-            <button class="hit" data-d="${i}">
-              <span class="t"><div class="n">${esc(h.name)}</div><div class="s">${esc(h.detail || '')}</div></span>
-            </button>`).join('')}</div>`;
-          wireSim();
-          out.querySelectorAll('[data-d]').forEach(b => b.onclick = () => {
-            dest = hits[+b.dataset.d]; dest.name = dest.name || dest.detail; writeDest(); paintWalk(dest);
-          });
+          if (my !== destSeq) return;
+          if (!hits.length) { out.innerHTML = simBar() + '<div class="empty">搵唔到呢個地址，試下加地區名（例：三陂坊 荃灣）。</div>'; wireSim(); return; }
+          out.innerHTML = simBar() + hitsHtml(hits) + (hits.offline ? offlineNote : '');
+          wireHits(hits); wireRetry();
         } catch {
-          out.innerHTML = '<div class="empty">搵地址失敗，請檢查網絡。</div>';
+          if (my !== destSeq) return;
+          if (own) { out.innerHTML = simBar() + hitsHtml([own]) + offlineNote; wireHits([own]); }
+          else {
+            out.innerHTML = simBar() + '<div class="empty"><b>搵地址失敗</b>網絡連唔到；可以打站名（例：樂富邨）或者撳再試。</div>'
+              + '<div style="text-align:center;padding:0 0 14px"><button class="pill" id="retry">再試</button></div>';
+          }
+          wireRetry();
         }
       }, 600);
     };
