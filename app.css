@@ -416,3 +416,13 @@ a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible
 @media (prefers-reduced-motion: reduce){
   *, *::before, *::after{animation-duration:.01ms!important; transition-duration:.01ms!important}
 }
+
+/* 路線搜尋結果：班次行、循環線／特別班次 chip、收藏掣 */
+.rrow{align-items:flex-start}
+.rrow .t.linkish{padding:0}
+.rrow .t .s{margin-top:2px}
+.rrow .sched{color:var(--ink2); font-variant-numeric:tabular-nums; opacity:.92}
+.rrow > .star{align-self:center; flex:0 0 auto; margin-left:2px}
+.gapw{display:inline-block; width:4px}
+.row .sub.wrap{white-space:normal; overflow:visible; line-height:1.35}
+.stag{display:inline-block; font-size:10.5px; font-weight:700; color:var(--ink2); background:var(--line); border-radius:6px; padding:1px 5px; margin-right:4px; white-space:nowrap; vertical-align:1px}

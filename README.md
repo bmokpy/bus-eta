@@ -212,6 +212,23 @@ python3 scripts/fetch_carparks.py     # 重新抓停車場基本資料
 - 限制：只覆蓋 TD／DPO 合作停車場（私人場唔包）；唔係每個場每個車種都有數據（營運商可回 `-1`）；**總車位數只有 25 個場有公佈**，所以徽章多數係「剩 X 位」而唔係「X／總數」
 - 測試：`node --test tests/parking.test.mjs`
 
+### 路線班次（P2 搜尋結果）
+
+搜尋路線號之後，每行會多一行班次：`平日 05:30–00:18 · 約 8 分鐘`（按今日星期幾揀平日／星期六／星期日；長按見到全日範圍，例如 `4–12 分鐘`）。行內亦會標 `循環線`／`特別班次`，右邊 `★` 可以收藏成條路線。
+
+```bash
+python3 scripts/fetch_schedules.py            # 用 cache
+python3 scripts/fetch_schedules.py --refresh  # 重新由 TD 拉 GTFS（含 51 MB stop_times）
+```
+
+- 來源：TD「公共交通服務班次資料」GTFS（`static.data.gov.hk/td/pt-headway-tc/`，**冇 CORS** → build-time snapshot）
+- 算法：有 `frequencies.txt` 嘅 trip 按窗格展開班次；純時間表 trip 用 `stop_times.txt` 第一個站嘅開出時間。日別由 `calendar.txt` 決定（TD 會將星期一至四、星期五拆做唔同 service_id，所以用「任何一日」而唔係「全部星期一二三四五」）
+- 檔案：`data/schedules.json`（1,047 條路線，102 KB raw / 22 KB gzip，已加入 precache）；覆蓋我哋 1,171 條路線 key 嘅 **1,039 條（89%）**
+- 班次 = 相鄰開出時間差距的中位數（3–60 分鐘之間；3 分鐘以下視為兩個 trip pattern 重疊嘅假象，>60 分鐘視為休息）
+- 限制：呢個係**官方編定時間表**，唔係實時；脫班／加班唔會反映。約 11% 路線（46R、887、R42、PB5 等特別／馬場線）冇班次資料，行內就唔顯示
+- 收藏路線存喺 `buseta.saved.v2` 嘅 `{t:'route', k:'K:87D:O:1'}`，喺「我嘅班次」最上面「收藏路線」卡顯示班次＋最近站
+- 測試：`node --test tests/schedule.test.mjs`
+
 ## 測試模式：模擬位置
 
 喺「去邊度」地址欄打 `[地點] 目的地`，例如 `[荔景] 掃管笏`：

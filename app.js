@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v136';
+  const BUILD = 'v137';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -161,6 +161,7 @@
       } catch { /* ignore */ }
     }
     saved = raw.filter(x => x && ((x.t === 'stop' && GROUP_BY_KEY.has(x.k)) ||
+      (x.t === 'route' && ROUTE_BY_KEY.has(x.k)) ||
       (x.t === 'trip' && GROUP_BY_KEY.has(x.k) && x.r)));
     for (const t of saved) {
       if (t.t === 'trip' && !t.rk) t.rk = routeKeyFor(GROUP_BY_KEY.get(t.k), t.r, t.d);
@@ -169,6 +170,12 @@
   const writeSaved = () => localStorage.setItem(SAVED_KEY, JSON.stringify(saved));
 
   const isStopSaved = k => saved.some(x => x.t === 'stop' && x.k === k);
+  const isRouteSaved = k => saved.some(x => x.t === 'route' && x.k === k);
+  function toggleRoute(k) {
+    const i = saved.findIndex(x => x.t === 'route' && x.k === k);
+    if (i >= 0) saved.splice(i, 1); else saved.unshift({ t: 'route', k });
+    writeSaved();
+  }
   const isTripSaved = (k, r, d) => saved.some(x => x.t === 'trip' && x.k === k && x.r === r && x.d === d);
   const trips = () => saved.filter(x => x.t === 'trip');
 
@@ -459,14 +466,37 @@
 
   /* ---------- home ---------- */
   function renderSaved() {
+    if (!SCHED) loadSched().then(() => {
+      if ((location.hash || '#/saved') === '#/saved') renderSaved();   // repaint once with 班次
+    });
     const myTrips = trips();
     const myStops = saved.filter(x => x.t === 'stop');
-    if (!myTrips.length && !myStops.length) {
+    const myRoutes = saved.filter(x => x.t === 'route').map(x => ROUTE_BY_KEY.get(x.k)).filter(Boolean);
+    if (!myTrips.length && !myStops.length && !myRoutes.length) {
       $view.innerHTML = `<div class="card"><div class="empty">
-        <b>仲未有收藏</b>去「搜尋」搵車站。撳路線右邊 ☆ 收藏「路線＋站」，<br>撳站名右上大 ☆ 就收藏成個站。
+        <b>仲未有收藏</b>去「搜尋」搵車站。搜尋路線後撳右邊 ★ 收藏成條線，<br>撳路線入面站名右邊 ☆ 收藏「路線＋站」，撳站名右上大 ☆ 就收藏成個站。
       </div></div>`;
       return;
     }
+
+    const routeHtml = myRoutes.length ? `<div class="card">
+      <div class="card-h"><div class="grow">
+        <h2>收藏路線</h2>
+        <div class="meta">${myRoutes.length} 條 · 撳入去睇全線到站</div>
+      </div></div>
+      <ul class="rows rows-link">${myRoutes.map(r => {
+        const e = schedOf(r), n = nearestOnRoute(r), day = Sched.dayType();
+        const line = Sched.label(e, day);
+        const tags = Sched.tags(e).map(t => `<span class="stag">${esc(t)}</span>`).join('');
+        return `<li class="row triplink" data-rk="${esc(r.k)}">
+          <span class="badge ${COC[r.co]}">${esc(r.r)}</span>
+          <span class="dest">${esc(labels(r).o)} → ${esc(labels(r).d)}
+            <div class="sub wrap"${line || n ? ` title="${esc((line || '') + (n ? ' · 最近 ' + n.name + ' ' + fmtDist(n.d) : ''))}"` : ''}>${tags}${tags ? ' ' : ''}${esc((line || (r.p.length + ' 個站')).replace(' · 約 ', ' · '))}</div></span>
+          <span class="etas"><span class="dist">${n ? fmtDist(n.d) : ''}</span></span>
+          <button class="pin on" data-rstar="${esc(r.k)}" aria-label="移除路線">★</button>
+        </li>`;
+      }).join('')}</ul>
+    </div>` : '';
 
     const tripHtml = myTrips.length ? `<div class="card">
       <div class="card-h"><div class="grow">
@@ -490,7 +520,11 @@
       </div>`;
     }).join('');
 
-    $view.innerHTML = tripHtml + stopHtml + '<div class="updated" id="stamp"></div>';
+    $view.innerHTML = routeHtml + tripHtml + stopHtml + '<div class="updated" id="stamp"></div>';
+    $view.querySelectorAll('[data-rk]').forEach(li => li.onclick = ev => {
+      if (ev.target.closest('[data-rstar]')) return;
+      location.hash = '#/route/' + encodeURIComponent(li.dataset.rk);
+    });
     refreshAll();
   }
 
@@ -1828,6 +1862,20 @@
     idleSearch();
   }
 
+  /* ---------- 路線班次（data/schedules.json，TD GTFS 快照） ---------- */
+  let SCHED = null, schedLoading = null;
+  async function loadSched() {
+    if (SCHED) return SCHED;
+    if (!schedLoading) {
+      schedLoading = fetch('./data/schedules.json')
+        .then(r => (r.ok ? r.json() : { r: {} }))
+        .then(j => (SCHED = Sched.parse(j)))
+        .catch(() => (SCHED = Sched.parse({})));
+    }
+    return schedLoading;
+  }
+  const schedOf = r => (SCHED ? Sched.lookup(SCHED, r.co, r.r) : null);
+
   /* ---------- 附近（#/toilet，P8）：洗手間 ｜ 持牌食肆 ｜ 泊車 ---------- */
   let nearTab = 'toilet';                              // 'toilet' | 'food' | 'parking'
   let FOOD_ROWS = null, foodLoading = null, fqTimer = null;
@@ -2271,6 +2319,10 @@
   function runSearch(term) {
     const box = document.getElementById('results');
     if (!term) { nearby(); return; }
+    if (!SCHED) loadSched().then(() => {
+      const q = document.getElementById('q');
+      if (q && q.value.trim() === term) runSearch(term);   // repaint once, now with 班次
+    });
     const tokens = term.trim().split(/[\s,，、]+/).filter(Boolean);
     if (tokens.length >= 2) { renderPairSearch(box, tokens); return; }
     const t = term.toLowerCase();
@@ -2321,12 +2373,21 @@
     groups = groups.slice(0, 10);
 
     box.innerHTML =
-      (routes.length ? `<div class="sec-title">路線</div><div class="group">${routes.map(r => `
-        <button class="hit" data-route="${esc(r.k)}" data-near="${esc((() => { const n = nearestOnRoute(r); return n ? n.key : ''; })())}" data-hl="${esc(r.r + '|' + r.b)}">
+      (routes.length ? `<div class="sec-title">路線</div><div class="group">${routes.map(r => {
+        const e = schedOf(r), n = nearestOnRoute(r);
+        const day = Sched.dayType();
+        const line = Sched.label(e, day);
+        const tags = Sched.tags(e).map(t => `<span class="stag">${esc(t)}</span>`).join('');
+        return `<div class="hit pairhit rrow">
           <span class="co ${COC[r.co]}">${CO[r.co]}</span>
-          <span class="t"><div class="n"><b>${esc(r.r)}</b>　${esc(labels(r).o)} → ${esc(labels(r).d)}</div>
-          <div class="s">${kindTag(r)}${(() => { const n = nearestOnRoute(r); return n ? '最近站：' + esc(n.name) + ' · ' + fmtDist(n.d) : r.p.length + ' 個站'; })()}</div></span>
-        </button>`).join('')}</div>` : '')
+          <button class="t linkish" data-route="${esc(r.k)}" data-near="${esc(n ? n.key : '')}" data-hl="${esc(r.r + '|' + r.b)}">
+            <div class="n"><b>${esc(r.r)}</b>　${esc(labels(r).o)} → ${esc(labels(r).d)}</div>
+            <div class="s">${kindTag(r)}${tags}${tags ? '<span class="gapw"></span>' : ''}${n ? '最近站：' + esc(n.name) + ' · ' + fmtDist(n.d) : r.p.length + ' 個站'}</div>
+            ${line ? `<div class="s sched" title="${esc(line + (Sched.spread(e, day) ? ' · 全日 ' + Sched.spread(e, day) : ''))}">${esc(line)}</div>` : ''}
+          </button>
+          <button class="star ${isRouteSaved(r.k) ? 'on' : ''}" data-rstar="${esc(r.k)}" aria-label="${isRouteSaved(r.k) ? '移除路線' : '收藏路線'}">★</button>
+        </div>`;
+      }).join('')}</div>` : '')
       + (() => {
         const near = nearbyMatches(term, 5);
         if (!near.length) return '';
@@ -2378,6 +2439,12 @@
       location.hash = '#/route/' + encodeURIComponent(b.dataset.route);
     });
     box.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { remember(); location.hash = '#/stop/' + encodeURIComponent(b.dataset.g); });
+    box.querySelectorAll('[data-rstar]').forEach(b => b.onclick = ev => {
+      ev.stopPropagation();
+      toggleRoute(b.dataset.rstar);
+      b.classList.toggle('on', isRouteSaved(b.dataset.rstar));
+      b.setAttribute('aria-label', isRouteSaved(b.dataset.rstar) ? '移除路線' : '收藏路線');
+    });
   }
 
   function renderNearbyList(limit) {
@@ -2439,7 +2506,8 @@
           <h2><span class="badge ${COC[r.co]}">${esc(r.r)}</span>${esc(labels(r).o)} → ${esc(labels(r).d)}</h2>
           <div class="meta"><span id="total">${esc(CO[r.co])}${r.b === 'O' ? '' : ' · 反方向'}${kindTag(r)} · 撳站名睇到站時間</span></div>
           <div class="meta" id="fareline"></div>
-        </div></div>
+        </div>
+        <button class="star ${isRouteSaved(r.k) ? 'on' : ''}" data-rstar="${esc(r.k)}" aria-label="${isRouteSaved(r.k) ? '移除路線' : '收藏路線'}">★</button></div>
       </div>
       <div class="group">${r.p.map((i, n) => {
         const g = STOP_GROUP[i];
@@ -2798,6 +2866,14 @@
     if (star) {
       toggleStop(star.dataset.star);
       star.classList.toggle('on', isStopSaved(star.dataset.star));
+      if ((location.hash || '#/saved') === '#/saved') renderSaved();
+      return;
+    }
+
+    const rstar = e.target.closest('[data-rstar]');
+    if (rstar) {
+      toggleRoute(rstar.dataset.rstar);
+      rstar.classList.toggle('on', isRouteSaved(rstar.dataset.rstar));
       if ((location.hash || '#/saved') === '#/saved') renderSaved();
       return;
     }
