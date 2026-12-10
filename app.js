@@ -12,13 +12,13 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v135';
+  const BUILD = 'v136';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
   let STOPS = [], ROUTES = [], ROUTE_BY_KEY = new Map(), STOP_ROUTES = [];
   let GROUPS = [], GROUP_BY_KEY = new Map(), STOP_GROUP = [];
-  let saved = [], geo = null, timer = null, seq = 0;
+  let saved = [], geo = null, geoAt = 0, posErr = false, timer = null, seq = 0;
   const PREF_DEFAULTS = { groupDirs: true, weather: true, swapTrip: true, showFare: true, walkSpeed: 1.0, interchangeM: 500, boardM: 1000, alightM: 1000, theme: 'auto' };
   let prefs = { ...PREF_DEFAULTS };
   // 機場／口岸線只可以做「目的地本身就係機場／口岸」嘅方案，唔可以做中途轉車程
@@ -306,9 +306,16 @@
   function readGeo() {
     try {
       const g = JSON.parse(localStorage.getItem(GEOP) || 'null');
-      if (g && isFinite(g.lat) && isFinite(g.lon) && Date.now() - (g.t || 0) < 864e5) geo = { lat: g.lat, lon: g.lon };
+      if (g && isFinite(g.lat) && isFinite(g.lon) && Date.now() - (g.t || 0) < 864e5) { geo = { lat: g.lat, lon: g.lon }; geoAt = g.t || 0; }
     } catch { /* ignore */ }
   }
+  /** 設定位置並記住幾時攞：P5 要講「幾分鐘前」，否則用舊座標會計錯步行時間。 */
+  function setGeo(g) {
+    geo = { lat: g.lat, lon: g.lon };
+    geoAt = Date.now();
+    posErr = false;
+  }
+
   function saveGeo() {
     if (!geo) return;
     try { localStorage.setItem(GEOP, JSON.stringify({ lat: geo.lat, lon: geo.lon, t: Date.now() })); } catch { /* ignore */ }
@@ -335,6 +342,15 @@
     return dist(geo, { lat: s[4], lon: s[5] });
   };
   const fmtDist = m => m == null ? '' : m < 1000 ? Math.round(m) + ' 米' : (m / 1000).toFixed(1) + ' 公里';
+
+  /** 「實時定位」會誤導：位置可能係手機上次成功定位時嘅，所以照實講幾耐之前。 */
+  function geoTag() {
+    if (!geo) return '未定位';
+    if (!geoAt) return posErr ? '位置（更新失敗）' : '位置（時間未知）';
+    const min = Math.round((Date.now() - geoAt) / 60000);
+    const age = min < 1 ? '啱啱定位' : min < 60 ? min + ' 分鐘前' : Math.round(min / 60) + ' 小時前';
+    return posErr ? age + ' · 更新失敗' : age;
+  }
 
   /** Google Maps universal link for a stop group (centroid of its platforms). */
   function mapLink(g) {
@@ -1692,7 +1708,7 @@
 
     const paintWalk = async chosen => {
       const fromName = simOrigin ? simOrigin.name : (geo ? '我而家位置（GPS）' : '未定位');
-      const fromTag = simOrigin ? '模擬位置' : (geo ? '實時定位' : '未定位');
+      const fromTag = simOrigin ? '模擬位置' : geoTag();
       out.innerHTML = `<div class="card tripcard">
         <div class="setrow"><div class="grow">
           <div class="setlabel">起點：${esc(fromName)}</div>
@@ -2394,7 +2410,7 @@
 
     navigator.geolocation.getCurrentPosition(p => {
       clearTimeout(fallback);
-      geo = { lat: p.coords.latitude, lon: p.coords.longitude };
+      setGeo({ lat: p.coords.latitude, lon: p.coords.longitude });
       saveGeo();
       loadWeather();
       if (idle()) renderNearbyList(12);
@@ -2814,17 +2830,19 @@
       if (kind === 'stop') { const g = GROUP_BY_KEY.get(key); if (g) await loadGroupRows(g); }
       else if (kind === 'route') { durCache.clear(); route(); }
       else if (h.startsWith('#/dest')) {
-        // 去邊度：即刻重算旅程時間（唔重載成頁，保留你打緊嘅字）
-        const slot = document.getElementById('jslot');
-        if (slot && dest) {
-          rowsCache.clear();                       // 攞最新一班車
-          renderJourneys(slot, dest, simOrigin, simOrigin ? simOrigin.name : '');
-        } else renderDest();
+        // 路線規劃：先重新定位（最多等 6 秒），否則會用最多 24 小時前嘅座標計步行時間
+        if (dest && !simOrigin) {
+          const pos = await getPosition();
+          if (pos) { setGeo(pos); saveGeo(); loadWeather(); }
+          else posErr = true;                      // 保留舊位置，但起點卡會標「更新失敗」
+        }
+        rowsCache.clear();                         // 攞最新一班車
+        renderDest();                              // 重畫起點卡（顯示位置年齡）＋重算旅程
       }
       else if (!h.startsWith('#/search')) await refreshAll();
       else {
         const pos = await getPosition();
-        if (pos) { geo = pos; saveGeo(); loadWeather(); }
+        if (pos) { setGeo(pos); saveGeo(); loadWeather(); }
         const q = document.getElementById('q');
         if (q && q.value.trim()) runSearch(q.value.trim()); else nearby();
       }
@@ -2860,7 +2878,7 @@
       const g = new URLSearchParams(location.search).get('geo');
       if (g) {
         const [lat, lon] = g.split(',').map(Number);
-        if (isFinite(lat) && isFinite(lon)) { geo = { lat, lon }; saveGeo(); }
+        if (isFinite(lat) && isFinite(lon)) { setGeo({ lat, lon }); saveGeo(); }
       }
     } catch { /* ignore */ }
 
@@ -2879,7 +2897,7 @@
       route();
       if (prefs.weather && !geo && navigator.geolocation) {
         navigator.geolocation.getCurrentPosition(p => {
-          geo = { lat: p.coords.latitude, lon: p.coords.longitude };
+          setGeo({ lat: p.coords.latitude, lon: p.coords.longitude });
           loadWeather();
         }, () => {}, { timeout: 6000, maximumAge: 600000 });
       }
