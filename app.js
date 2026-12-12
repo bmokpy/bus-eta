@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v137';
+  const BUILD = 'v138';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -401,14 +401,7 @@
 
   /* ---------- weather (HKO, CORS-open) ---------- */
   const WX_URL = 'https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=rhrread&lang=tc';
-  // BMP dingbats instead of emoji: they render in every font stack (iOS shows them as glyphs too)
-  const WX_ICON = { 50: '☀', 51: '☀', 52: '☁', 53: '☁', 54: '☂', 60: '☂', 61: '☂', 62: '☂', 63: '☂', 64: '☂', 65: '☂',
-    70: '☁', 71: '☁', 72: '☁', 73: '☁', 74: '☁', 75: '☁', 76: '☁', 77: '☁',
-    80: '⚡', 81: '⚡', 82: '⚡', 83: '⚡', 84: '⚡', 85: '⚡', 90: '☀', 91: '❄', 92: '☂', 93: '≋' };
-  const WX_DESC = { 50: '天晴', 51: '間有陽光', 52: '多雲', 53: '多雲', 54: '有幾陣雨', 60: '有雨', 61: '有雨',
-    62: '大雨', 63: '大雨', 64: '大雨', 65: '大雨', 70: '有霧', 71: '有霧', 72: '有霧', 73: '有霧', 74: '有霧',
-    75: '有霧', 76: '有霧', 77: '有霧', 80: '驟雨及雷暴', 81: '驟雨及雷暴', 82: '驟雨及雷暴', 83: '驟雨及雷暴',
-    84: '驟雨及雷暴', 85: '驟雨及雷暴', 90: '酷熱', 91: '寒冷', 92: '潮濕', 93: '大風' };
+  const WX_ICON = Wx.ICON, WX_DESC = Wx.DESC;   // keep one copy of the code tables (lib/weather.js)
   // HKO rhrread reports by station, not by coordinates — nearest station wins
   const WX_STATIONS = [
     ['京士柏', 22.3119, 114.1722], ['香港天文台', 22.3022, 114.1742], ['黃竹坑', 22.2480, 114.1700],
@@ -460,8 +453,86 @@
     el.innerHTML = `<span class="wxi">${WX_ICON[code] || '☁'}</span>`
       + `<b>${esc(t.place || want)} ${t.value != null ? t.value + '°C' : '—'}</b>`
       + `<span>${WX_DESC[code] || ''}${h.value != null ? ' · 濕度 ' + h.value + '%' : ''}</span>`
-      + (warn ? `<span class="warnchip">⚠ ${esc(warn)}</span>` : '');
-    el.title = '香港天文台 ' + (d.updateTime || '');
+      + (warn ? `<span class="warnchip">⚠ ${esc(warn)}</span>` : '')
+      + '<span class="wxchev" aria-hidden="true">›</span>';
+    el.title = '香港天文台 ' + (d.updateTime || '') + ' · 撳入去睇九日預報';
+  }
+
+  /* ---------- 九天天氣預報（#/weather，P9） ---------- */
+  const FND_URL = 'https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=fnd&lang=tc';
+  const FND_KEY = 'buseta.fnd.v1';
+  let fndCache = null;
+
+  function readFndStore() {
+    try {
+      const j = JSON.parse(localStorage.getItem(FND_KEY) || 'null');
+      return j && j.d && Array.isArray(j.d.days) && j.d.days.length ? j : null;
+    } catch { return null; }
+  }
+
+  async function loadFnd(force) {
+    if (!force && fndCache && Date.now() - fndCache.t < 1800000) return fndCache;
+    try {
+      const raw = await getJson(FND_URL, 9000);
+      const d = Wx.parse(raw);
+      if (!d.days.length) throw new Error('empty forecast');
+      fndCache = { t: Date.now(), d, stale: false };
+      try { localStorage.setItem(FND_KEY, JSON.stringify({ t: fndCache.t, d })); } catch { /* quota */ }
+    } catch (e) {
+      const old = readFndStore();
+      if (!old) throw e;
+      fndCache = { t: old.t, d: old.d, stale: true };
+    }
+    return fndCache;
+  }
+
+  function renderWeather() {
+    $view.innerHTML = `<div class="backline"><button id="back">‹ 返回</button><span class="t">九天天氣預報</span></div>
+      <div id="wbody"><div class="empty">載入中…</div></div>`;
+    document.getElementById('back').onclick = () => (history.length > 1 ? history.back() : (location.hash = '#/saved'));
+    const body = document.getElementById('wbody');
+
+    const paint = res => {
+      const { d, stale } = res;
+      const now = Date.now();
+      const upd = (d.upd || '').slice(11, 16);
+      const rows = d.days.map((day, i) => {
+        const lab = Wx.dayLabel(day, now);
+        const rh = Wx.fmtRh(day), rain = Wx.rainChip(day.psr);
+        const meta = [rh ? '濕度 ' + rh : '', rain ? `<span class="rage">${esc(rain)}</span>` : ''].filter(Boolean).join(' ');
+        return `<li class="wd${i === 0 ? ' on' : ''}"${day.wind ? ` title="${esc(day.wind)}"` : ''}>
+          <div class="wd-h">
+            <b>${esc(lab)}</b>
+            <span class="wd-date">${esc(day.md)}${day.week && lab !== day.week ? ' · ' + esc(day.week) : ''}</span>
+            <span class="wd-t">${esc(Wx.fmtTemp(day))}</span>
+          </div>
+          <div class="wd-b">
+            <span class="wd-i" aria-hidden="true">${esc(Wx.icon(day.icon))}</span>
+            <span class="wd-desc">${esc(day.desc || Wx.desc(day.icon) || '—')}</span>
+          </div>
+          ${meta ? `<div class="wd-meta">${meta}</div>` : ''}
+        </li>`;
+      }).join('');
+
+      body.innerHTML = `<div class="card">
+        <div class="card-h"><div class="grow">
+          <h2>九天天氣預報</h2>
+          <div class="meta">香港天文台${upd ? ' · 更新 ' + esc(upd) : ''}${stale ? ' · 連唔到，顯示 ' + esc((new Date(res.t)).toLocaleString('zh-HK', { hour: '2-digit', minute: '2-digit' })) + ' 嘅資料' : ''}</div>
+        </div><button class="pill" id="fndrefresh">更新</button></div>
+        ${d.situation ? `<div class="wxgen">${esc(d.situation)}</div>` : ''}
+        <ul class="wxdays">${rows}</ul>
+      </div>
+      <div class="hint">資料來源：香港天文台開放數據（九天天氣預報）。溫度為當日預測最低至最高。</div>`;
+      const btn = document.getElementById('fndrefresh');
+      if (btn) btn.onclick = async () => {
+        btn.disabled = true; btn.textContent = '更新中…';
+        try { paint(await loadFnd(true)); } catch { btn.disabled = false; btn.textContent = '更新'; }
+      };
+    };
+
+    loadFnd().then(paint).catch(() => {
+      body.innerHTML = '<div class="empty"><b>攞唔到天氣預報</b>請連上網絡再試。</div>';
+    });
   }
 
   /* ---------- home ---------- */
@@ -2666,6 +2737,7 @@
     ['P6', '設定'],
     ['P7', '路線自測'],
     ['P8', '附近（洗手間／持牌食肆／泊車）'],
+    ['P9', '九天天氣預報'],
   ];
   const setPid = id => { const el = document.getElementById('pid'); if (el) el.textContent = id; };
   const showVer = () => { const el = document.getElementById('ver'); if (el) el.textContent = BUILD; };
@@ -2802,6 +2874,7 @@
     else if (h.startsWith('#/settings')) { setPid('P6'); renderSettings(); }
     else if (h.startsWith('#/dest')) { setPid('P5'); setTab('dest'); renderDest(); }
     else if (h.startsWith('#/toilet')) { setPid('P8'); setTab('toilet'); renderToilets(); }
+    else if (h.startsWith('#/weather')) { setPid('P9'); setTab(null); renderWeather(); }
     else { setPid('P1'); renderSaved(); }
   }
 
@@ -2942,6 +3015,16 @@
     addEventListener('online', () => online(true));
     addEventListener('offline', () => online(false));
     online(navigator.onLine);
+    const wxEl = document.getElementById('wx');
+    if (wxEl) {                                     // 天氣 chip = 九日預報入口
+      wxEl.setAttribute('role', 'button');
+      wxEl.tabIndex = 0;
+      wxEl.setAttribute('aria-label', '九天天氣預報');
+      wxEl.onclick = () => { location.hash = '#/weather'; };
+      wxEl.onkeydown = e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); location.hash = '#/weather'; }
+      };
+    }
     addEventListener('hashchange', route);
 
     if ('serviceWorker' in navigator) {

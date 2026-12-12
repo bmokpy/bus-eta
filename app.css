@@ -426,3 +426,23 @@ a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible
 .gapw{display:inline-block; width:4px}
 .row .sub.wrap{white-space:normal; overflow:visible; line-height:1.35}
 .stag{display:inline-block; font-size:10.5px; font-weight:700; color:var(--ink2); background:var(--line); border-radius:6px; padding:1px 5px; margin-right:4px; white-space:nowrap; vertical-align:1px}
+
+/* 九天天氣預報（#/weather） */
+.wx{cursor:pointer}
+.wx:active{background:var(--accent-soft)}
+.wx .wxchev{color:var(--ink2); font-size:15px; line-height:1; margin-left:auto; opacity:.75}
+.wxgen{font-size:13px; color:var(--ink2); line-height:1.5; padding:2px 14px 10px}
+.wxdays{list-style:none; margin:0; padding:0 14px 8px}
+.wd{padding:11px 0; border-top:1px solid var(--line)}
+.wd:first-child{border-top:0}
+.wd-h{display:flex; align-items:baseline; gap:8px}
+.wd-h b{font-size:14px; font-weight:700}
+.wd.on .wd-h b{color:var(--accent-ink)}
+.wd-date{font-size:11.5px; color:var(--ink2); font-variant-numeric:tabular-nums; flex:1; min-width:0;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.wd-t{font-size:14px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap}
+.wd-b{display:flex; gap:7px; align-items:flex-start; margin-top:5px}
+.wd-i{font-size:15px; line-height:1.35; flex:0 0 auto; color:var(--ink2)}
+.wd-desc{font-size:13.5px; line-height:1.45}
+.wd-meta{font-size:11.5px; color:var(--ink2); margin-top:4px; padding-left:22px; font-variant-numeric:tabular-nums}
+.wd .rage{color:var(--warn); font-weight:700; margin-left:6px; white-space:nowrap}
