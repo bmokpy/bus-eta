@@ -1,5 +1,5 @@
-const SHELL = 'buseta-shell-v142';
-const RUNTIME = 'buseta-runtime-v142';
+const SHELL = 'buseta-shell-v143';
+const RUNTIME = 'buseta-runtime-v143';
 // 食肆快照（data/restaurants.json，1.9 MB / 655 KB gz）放獨立 cache：
 // 只下載一次，之後每次改版都唔會重新拉；用 stale-while-revalidate 更新。
 const FOOD = 'buseta-food-v1';

@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v142';
+  const BUILD = 'v143';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -349,6 +349,13 @@
     return dist(geo, { lat: s[4], lon: s[5] });
   };
   const fmtDist = m => m == null ? '' : m < 1000 ? Math.round(m) + ' 米' : (m / 1000).toFixed(1) + ' 公里';
+
+  /** 直線距離 → 步行分鐘：×1.25 當繞路，除 prefs.walkSpeed（米／秒）。 */
+  function walkEst(m) {
+    if (m == null || !isFinite(m)) return null;
+    const sp = prefs.walkSpeed || 1.0;
+    return Math.max(1, Math.round((m * 1.25) / sp / 60));
+  }
 
   /** 「實時定位」會誤導：位置可能係手機上次成功定位時嘅，所以照實講幾耐之前。 */
   function geoTag() {
@@ -2358,17 +2365,30 @@
     const e = schedOf(r), day = Sched.dayType();
     const line = Sched.label(e, day);
     const chips = kindTag(r) + Sched.tags(e).map(x => `<span class="stag">${esc(x)}</span>`).join('');
-    const near = o.hideNear ? ''
-      : o.stopName
-        ? (o.prefix || '近') + ' ' + esc(o.stopName) + (o.stopDist != null ? ' · ' + fmtDist(o.stopDist) : '')
-        : (() => { const n = nearestOnRoute(r); return n ? '近 ' + esc(n.name) + ' · ' + fmtDist(n.d) : r.p.length + ' 個站'; })();
+
+    /* Template B（v143）：共同資料（路線、tag、班次）先出，上車站放最底一行，
+       站名靠左、距離＋步行時間靠右對齊（tabular），同兩地搜尋嘅上車／落車 block 一致。 */
+    const stop = o.extra ? null : (() => {
+      if (o.stopName) return { name: o.stopName, m: o.stopDist, role: o.role || '上車' };
+      const n = nearestOnRoute(r);
+      return n ? { name: n.name, m: n.d, role: '上車' } : null;
+    })();
+    const walk = stop && stop.m != null && stop.m <= 1500 ? walkEst(stop.m) : null;
+    const stopRow = o.extra || (stop
+      ? `<div class="marks"><div class="mk brow">
+          <span class="mkrole">${stop.role}</span>
+          <span class="bname" title="${esc(stop.name)}">${esc(stop.name)}</span>
+          <span class="bnum">${stop.m != null ? `<span class="bmet">${fmtDist(stop.m)}</span>` : ''}${walk ? `<span class="bsep"> · </span><span class="bunit">${walk} 分鐘</span>` : ''}</span>
+        </div></div>`
+      : '');
+
     return `<div class="hit pairhit rrow">
       <span class="co ${COC[r.co]}">${CO[r.co]}</span>
       <button class="t linkish" data-route="${esc(r.k)}" data-near="${esc(o.nearKey || '')}" data-hl="${esc(r.r + '|' + r.b)}">
         <div class="n"><b>${esc(r.r)}</b>　${esc(labels(r).o)} → ${esc(labels(r).d)}</div>
-        ${near || chips ? `<div class="s">${chips}${chips && near ? '<span class="gapw"></span>' : ''}${near}</div>` : ''}
+        ${chips || !stopRow ? `<div class="s">${chips}${chips && !stopRow ? '<span class="gapw"></span>' : ''}${!stopRow ? r.p.length + ' 個站' : ''}</div>` : ''}
         ${line ? `<div class="s sched" title="${esc(line + (Sched.spread(e, day) ? ' · 全日 ' + Sched.spread(e, day) : ''))}">${esc(line)}</div>` : ''}
-        ${o.extra || ''}
+        ${stopRow}
       </button>
       <button class="star ${isRouteSaved(r.k) ? 'on' : ''}" data-rstar="${esc(r.k)}" aria-label="${isRouteSaved(r.k) ? '移除路線' : '收藏路線'}">★</button>
     </div>`;
@@ -2439,8 +2459,11 @@
           const g = STOP_GROUP[r.p[n]];
           const dm = stopDistM(r.p[n]);
           const label = arr.length === 1 ? '途經' : role;
-          return `<div class="mk"><span class="mkrole">${label}</span>${esc(g.name)} <span class="seq">#${n + 1}</span>`
-            + (label === '上車' && dm != null ? ` <span class="pdist">· ${fmtDist(dm)}</span>` : '') + '</div>';
+          return `<div class="mk brow">
+            <span class="mkrole">${label}</span>
+            <span class="bname">${esc(g.name)} <span class="seq">#${n + 1}</span></span>
+            <span class="bnum">${label === '上車' && dm != null ? `<span class="bmet">${fmtDist(dm)}</span>` : ''}${label === '上車' && dm != null && dm <= 1500 ? `<span class="bsep"> · </span><span class="bunit">${walkEst(dm)} 分鐘</span>` : ''}</span>
+          </div>`;
         }).join('');
         const first = STOP_GROUP[r.p[h.pos[0]]];
         return routeRowHtml(r, {
@@ -2541,7 +2564,7 @@
       (routes.length ? `<div class="sec-title">路線</div><div class="group">${routes.map(r => {
         const via = viaStop.get(r.k) || null;
         return via
-          ? routeRowHtml(r, { stopName: via.name, stopDist: groupDist(via), prefix: '經', nearKey: via.key })
+          ? routeRowHtml(r, { stopName: via.name, stopDist: groupDist(via), role: '上車', nearKey: via.key })
           : routeRowHtml(r);
       }).join('')}</div>` : '')
       + (stops.length ? `<div class="sec-title">車站</div><div class="group">${stops.map(g => {
