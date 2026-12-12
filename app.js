@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v141';
+  const BUILD = 'v142';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -2367,8 +2367,8 @@
       <button class="t linkish" data-route="${esc(r.k)}" data-near="${esc(o.nearKey || '')}" data-hl="${esc(r.r + '|' + r.b)}">
         <div class="n"><b>${esc(r.r)}</b>　${esc(labels(r).o)} → ${esc(labels(r).d)}</div>
         ${near || chips ? `<div class="s">${chips}${chips && near ? '<span class="gapw"></span>' : ''}${near}</div>` : ''}
-        ${o.extra || ''}
         ${line ? `<div class="s sched" title="${esc(line + (Sched.spread(e, day) ? ' · 全日 ' + Sched.spread(e, day) : ''))}">${esc(line)}</div>` : ''}
+        ${o.extra || ''}
       </button>
       <button class="star ${isRouteSaved(r.k) ? 'on' : ''}" data-rstar="${esc(r.k)}" aria-label="${isRouteSaved(r.k) ? '移除路線' : '收藏路線'}">★</button>
     </div>`;
@@ -2391,6 +2391,12 @@
     for (const h of hits) {
       const k = h.r.co + '|' + h.r.r + '|' + h.r.b;
       if (seen.has(k)) continue;              // 同線同方向，唔好重複
+      // 站序一定要跟輸入次序（非遞減）；否則係「反方向」配對（上車站喺落車站之後），
+      // 坐唔到。循環線例外：繞一圈係合理。
+      const e = schedOf(h.r);
+      const circ = !!(e && e.cir);
+      const mono = h.pos.every((v, i) => i === 0 || v >= h.pos[i - 1]);
+      if (!mono && !circ) continue;
       seen.add(k);
       list.push(h);
       if (list.length === 40) break;          // 同單字詞搜尋一樣上限
@@ -2414,21 +2420,33 @@
       return a.name.length - b.name.length;
     });
 
-    const routeHtml = list.length ? `<div class="sec-title">路線<span class="sechint">同時途經（${hits.length} 條，顯示 ${list.length}）</span></div>
+    const routeHtml = list.length ? `<div class="sec-title">路線<span class="sechint">同時途經（${list.length} 條）</span></div>
       <div class="group">${list.map(h => {
         const r = h.r;
-        const marks = h.pos.map((n, i) => {
+        /* 每個「獨特車站」一行：多個關鍵字命中同一個站就合併（打「k11 musea」唔會出兩次），
+           角色由輸入次序決定（第一個＝上車、最後一個＝落車），顯示時跟返行車站序。 */
+        const stopMap = new Map();               // stop index → role
+        h.pos.forEach((n, i) => {
+          const role = i === 0 ? '上車' : i === tokens.length - 1 ? '落車' : '途經';
+          const cur = stopMap.get(n);
+          if (!cur) stopMap.set(n, role);
+          else if (role !== '途經') stopMap.set(n, role);     // 上車／落車蓋過途經
+        });
+        const ROLE_ORDER = { 上車: 0, 途經: 1, 落車: 2 };
+        const marks = [...stopMap.entries()]
+          .sort((a, b) => (ROLE_ORDER[a[1]] - ROLE_ORDER[b[1]]) || (a[0] - b[0]))
+          .map(([n, role], i, arr) => {
           const g = STOP_GROUP[r.p[n]];
           const dm = stopDistM(r.p[n]);
-          // 距離只出上車站（第一個地名）：落車站距離對趕車冇用，慳位畀窄機
-          return `${esc(tokens[i])}：${esc(g.name)} <span class="seq">#${n + 1}</span>`
-            + (i === 0 && dm != null ? ` <span class="pdist">· ${fmtDist(dm)}</span>` : '');
-        }).join('　');
+          const label = arr.length === 1 ? '途經' : role;
+          return `<div class="mk"><span class="mkrole">${label}</span>${esc(g.name)} <span class="seq">#${n + 1}</span>`
+            + (label === '上車' && dm != null ? ` <span class="pdist">· ${fmtDist(dm)}</span>` : '') + '</div>';
+        }).join('');
         const first = STOP_GROUP[r.p[h.pos[0]]];
         return routeRowHtml(r, {
           hideNear: true,                      // 上／落車兩個站已經喺 marks 行，唔好重複
           nearKey: first.key,
-          extra: `<div class="s marks">${marks}</div>`,
+          extra: `<div class="marks">${marks}</div>`,
         });
       }).join('')}</div>` : '';
 
