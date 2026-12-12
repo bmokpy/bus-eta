@@ -446,3 +446,8 @@ a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible
 .wd-desc{font-size:13.5px; line-height:1.45}
 .wd-meta{font-size:11.5px; color:var(--ink2); margin-top:4px; padding-left:22px; font-variant-numeric:tabular-nums}
 .wd .rage{color:var(--warn); font-weight:700; margin-left:6px; white-space:nowrap}
+
+/* 兩地搜尋：段落副標題、上／落車標記 */
+.sechint{font-weight:400; color:var(--ink2); font-size:11.5px; margin-left:7px; letter-spacing:0}
+.rrow .t .s.marks{white-space:normal; overflow:visible; line-height:1.45; font-size:11.5px; color:var(--ink2); margin-top:2px}
+.rrow .marks .seq{font-variant-numeric:tabular-nums}
