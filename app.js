@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v138';
+  const BUILD = 'v139';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -2398,78 +2398,72 @@
     if (tokens.length >= 2) { renderPairSearch(box, tokens); return; }
     const t = term.toLowerCase();
 
-    // rank matches, then de-dupe directions: KMB used to fill all 8 slots before Citybus got a look in
-    const scored = [];
+    /* 路線號同地名用同一套規則，唔再係兩條唔同嘅路：
+       1. 路線號 完全／前綴／包含 → 高分
+       2. 站名包含 → 站，再由站反查「經過呢度嘅路線」（地名都搵到路線）
+       3. 兩邊都冇 → 空狀態
+       結果永遠係「路線」＋「車站」兩段，排序同 cap 一致。 */
+    const numMatches = [];
     for (const r of ROUTES) {
-      const rn = r.r.toLowerCase();
-      let score = -1;
-      if (rn === t) score = 0;
-      else if (rn.startsWith(t)) score = 1;
-      else if ((r.d || '').toLowerCase().includes(t)) score = 2;
-      else if ((r.o || '').toLowerCase().includes(t)) score = 3;
-      if (score >= 0) scored.push([score, r]);
+      const sc = Search.score(r.r, t);
+      if (sc >= 0) numMatches.push({ score: sc, r });
     }
-    const nd = r => { const n = nearestOnRoute(r); return n ? n.d : Infinity; };
-    scored.sort((a, b) => a[0] - b[0]
-      || nd(a[1]) - nd(b[1])
-      || a[1].r.localeCompare(b[1].r, 'en', { numeric: true })
-      || a[1].co.localeCompare(b[1].co));
-    const seenDir = new Set();
-    const uniq = [];
-    for (const [score, r] of scored) {
-      const k = r.co + '|' + r.r + '|' + r.b;
-      if (seenDir.has(k)) continue;              // same route+direction via another service type
-      seenDir.add(k);
-      uniq.push([score, r]);
+
+    const nameGroups = GROUPS.filter(g =>
+      g.name.toLowerCase().includes(t) || (g.nameEn || '').toLowerCase().includes(t));
+
+    const stopRouteKeys = new Set();
+    for (const g of nameGroups) for (const r of g.routes || []) stopRouteKeys.add(r.k);
+    const stopMatches = [...stopRouteKeys].map(k => ROUTE_BY_KEY.get(k)).filter(Boolean)
+      .map(r => ({ score: 3, r }));                 // 經過命中站嘅線：排喺路線號命中之後
+
+    const nd = r => { const n = nearestOnRoute(r); return n ? n.d : null; };
+    const routes = Search.rank({ matches: numMatches.concat(stopMatches), nd, cap: 40, perCo: 20 });
+
+    /* 地名 → 名稱命中嘅站；路線號 → 呢條線沿線嘅站（冇站名命中時）。
+       兩者最後都按距離排（冇 GPS 就保持原本次序）。 */
+    let stops;
+    if (nameGroups.length) {
+      stops = nameGroups;
+    } else {
+      const seen = new Map();
+      for (const r of routes) {
+        r.p.forEach((i, n) => {
+          const g = STOP_GROUP[i];
+          if (!g) return;
+          const cur = seen.get(g.key);
+          if (!cur || n < cur.n) seen.set(g.key, { g, n });
+        });
+      }
+      stops = [...seen.values()].sort((a, b) => a.n - b.n).map(x => x.g);
     }
-    // fair split: never let one operator fill every slot
-    const pick = co => uniq.filter(x => x[1].co === co).slice(0, 20);   // up to 20 per operator
-    const routes = [...pick('K'), ...pick('C')]
-      .sort((a, b) => a[0] - b[0]
-        || nd(a[1]) - nd(b[1])
-        || a[1].r.localeCompare(b[1].r, 'en', { numeric: true })
-        || a[1].co.localeCompare(b[1].co))
-      .slice(0, 40)
-      .map(x => x[1]);
+    stops = stops.slice()
+      .sort((a, b) => {
+        const da = groupDist(a), db = groupDist(b);
+        if (da != null && db != null) return da - db;
+        if (da != null) return -1;
+        if (db != null) return 1;
+        return 0;
+      })
+      .slice(0, 12);
 
-    let groups = GROUPS.filter(g => {
-      const tc = g.name.toLowerCase(), en = (g.nameEn || '').toLowerCase();
-      return tc.includes(t) || en.includes(t);
-    });
-    groups.sort((a, b) => {
-      const da = groupDist(a), db = groupDist(b);
-      if (da != null && db != null) return da - db;
-      return a.name.length - b.name.length;
-    });
-    groups = groups.slice(0, 10);
-
+    const day = Sched.dayType();
     box.innerHTML =
       (routes.length ? `<div class="sec-title">路線</div><div class="group">${routes.map(r => {
         const e = schedOf(r), n = nearestOnRoute(r);
-        const day = Sched.dayType();
         const line = Sched.label(e, day);
-        const tags = Sched.tags(e).map(t => `<span class="stag">${esc(t)}</span>`).join('');
+        const chips = kindTag(r) + Sched.tags(e).map(x => `<span class="stag">${esc(x)}</span>`).join('');
         return `<div class="hit pairhit rrow">
           <span class="co ${COC[r.co]}">${CO[r.co]}</span>
           <button class="t linkish" data-route="${esc(r.k)}" data-near="${esc(n ? n.key : '')}" data-hl="${esc(r.r + '|' + r.b)}">
             <div class="n"><b>${esc(r.r)}</b>　${esc(labels(r).o)} → ${esc(labels(r).d)}</div>
-            <div class="s">${kindTag(r)}${tags}${tags ? '<span class="gapw"></span>' : ''}${n ? '最近站：' + esc(n.name) + ' · ' + fmtDist(n.d) : r.p.length + ' 個站'}</div>
+            <div class="s">${chips}${chips ? '<span class="gapw"></span>' : ''}${n ? '近 ' + esc(n.name) + ' · ' + fmtDist(n.d) : r.p.length + ' 個站'}</div>
             ${line ? `<div class="s sched" title="${esc(line + (Sched.spread(e, day) ? ' · 全日 ' + Sched.spread(e, day) : ''))}">${esc(line)}</div>` : ''}
           </button>
           <button class="star ${isRouteSaved(r.k) ? 'on' : ''}" data-rstar="${esc(r.k)}" aria-label="${isRouteSaved(r.k) ? '移除路線' : '收藏路線'}">★</button>
         </div>`;
       }).join('')}</div>` : '')
-      + (() => {
-        const near = nearbyMatches(term, 5);
-        if (!near.length) return '';
-        return `<div class="sec-title">附近（${esc(term)}）</div><div class="group">${near.map(([d, g]) => `
-          <button class="hit" data-g="${esc(g.key)}">
-            <span class="co ${COC[g.co]}">${CO[g.co]}</span>
-            <span class="t"><div class="n">${esc(g.name)}</div><div class="s">${esc(routeSummary(g))}</div></span>
-            <span class="d">${fmtDist(d)}</span>
-          </button>`).join('')}</div>`;
-      })()
-      + (groups.length ? `<div class="sec-title">車站</div><div class="group">${groups.map(g => {
+      + (stops.length ? `<div class="sec-title">車站</div><div class="group">${stops.map(g => {
         const d = groupDist(g);
         return `<button class="hit" data-g="${esc(g.key)}">
             <span class="co ${COC[g.co]}">${CO[g.co]}</span>
@@ -2477,26 +2471,9 @@
             ${d != null ? `<span class="d">${fmtDist(d)}</span>` : ''}
           </button>`;
       }).join('')}</div>` : '')
-      || '<div class="empty"><b>搵唔到</b>試吓路線號（87D）或者站名關鍵字。</div>';
+      || '<div class="empty"><b>搵唔到</b>試吓路線號（87D）、站名（海栢花園）或者地區（馬鞍山）。</div>';
 
     wireHits(box);
-  }
-
-  /** Nearest stop groups that match a keyword (station name or a route number serving it). */
-  function nearbyMatches(term, limit) {
-    if (!geo) return [];
-    const t = term.toLowerCase();
-    const out = [];
-    for (const g of GROUPS) {
-      const nameHit = (g.name + ' ' + (g.nameEn || '')).toLowerCase().includes(t);
-      const routeHit = !nameHit && g.routes.some(r => r.r.toLowerCase().includes(t));
-      if (!nameHit && !routeHit) continue;
-      const d = groupDist(g);
-      if (d == null) continue;
-      out.push([d, g]);
-    }
-    out.sort((a, b) => a[0] - b[0]);
-    return out.slice(0, limit);
   }
 
   function wireHits(box) {
