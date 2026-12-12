@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v143';
+  const BUILD = 'v144';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -2405,7 +2405,6 @@
 
   function renderPairSearch(box, tokens) {
     const hits = routesTouching(tokens);
-    const label = tokens.map(esc).join(' + ');
     const seen = new Set();
     const list = [];
     for (const h of hits) {
@@ -2422,25 +2421,31 @@
       if (list.length === 40) break;          // 同單字詞搜尋一樣上限
     }
 
-    // 站：兩個地名各自命中嘅站，按距離排（同單字詞搜尋嘅「車站」段一致）
-    const stopSeen = new Set();
-    const stops = [];
-    for (const tk of tokens) {
+    /* 車站：每個地名各自一段（最多 6 個，按距離）。分開列出係因為「乜都搵唔到」通常
+       只係另一邊嘅站被距離排到好後，唔代表冇站。 */
+    const stopGroups = tokens.map(tk => {
       const t = tk.toLowerCase();
-      for (const g of GROUPS) {
-        if (stopSeen.has(g.key)) continue;
-        if (!(g.name.toLowerCase().includes(t) || (g.nameEn || '').toLowerCase().includes(t))) continue;
-        stopSeen.add(g.key);
-        stops.push(g);
-      }
-    }
-    stops.sort((a, b) => {
-      const da = groupDist(a), db = groupDist(b);
-      if (da != null && db != null) return da - db;
-      return a.name.length - b.name.length;
+      const gs = GROUPS.filter(g =>
+        g.name.toLowerCase().includes(t) || (g.nameEn || '').toLowerCase().includes(t));
+      gs.sort((a, b) => {
+        const da = groupDist(a), db = groupDist(b);
+        if (da != null && db != null) return da - db;
+        return a.name.length - b.name.length;
+      });
+      return gs.slice(0, 6);
     });
 
-    const routeHtml = list.length ? `<div class="sec-title">路線<span class="sechint">同時途經（${list.length} 條）</span></div>
+    const stopRow = g => {
+      const d = groupDist(g);
+      return `<button class="hit" data-g="${esc(g.key)}">
+          <span class="co ${COC[g.co]}">${CO[g.co]}</span>
+          <span class="t"><div class="n">${esc(g.name)}</div><div class="s">${esc(routeSummary(g))}</div></span>
+          ${d != null ? `<span class="d">${fmtDist(d)}</span>` : ''}
+        </button>`;
+    };
+
+    const routeHtml = list.length
+      ? `<div class="sec-title">路線 <span class="sechint">同時途經 ${list.length} 條</span></div>
       <div class="group">${list.map(h => {
         const r = h.r;
         /* 每個「獨特車站」一行：多個關鍵字命中同一個站就合併（打「k11 musea」唔會出兩次），
@@ -2455,43 +2460,40 @@
         const ROLE_ORDER = { 上車: 0, 途經: 1, 落車: 2 };
         const marks = [...stopMap.entries()]
           .sort((a, b) => (ROLE_ORDER[a[1]] - ROLE_ORDER[b[1]]) || (a[0] - b[0]))
-          .map(([n, role], i, arr) => {
-          const g = STOP_GROUP[r.p[n]];
-          const dm = stopDistM(r.p[n]);
-          const label = arr.length === 1 ? '途經' : role;
-          return `<div class="mk brow">
-            <span class="mkrole">${label}</span>
-            <span class="bname">${esc(g.name)} <span class="seq">#${n + 1}</span></span>
-            <span class="bnum">${label === '上車' && dm != null ? `<span class="bmet">${fmtDist(dm)}</span>` : ''}${label === '上車' && dm != null && dm <= 1500 ? `<span class="bsep"> · </span><span class="bunit">${walkEst(dm)} 分鐘</span>` : ''}</span>
-          </div>`;
-        }).join('');
-        const first = STOP_GROUP[r.p[h.pos[0]]];
-        return routeRowHtml(r, {
-          hideNear: true,                      // 上／落車兩個站已經喺 marks 行，唔好重複
-          nearKey: first.key,
-          extra: `<div class="marks">${marks}</div>`,
-        });
-      }).join('')}</div>` : '';
+          .map(([n, role]) => {
+            const g = STOP_GROUP[r.p[n]];
+            const dm = stopDistM(r.p[n]);
+            const label = stopMap.size === 1 ? '途經' : role;
+            return `<div class="mk brow">
+              <span class="mkrole">${label}</span>
+              <span class="bname">${esc(g.name)} <span class="seq">#${n + 1}</span></span>
+              <span class="bnum">${label === '上車' && dm != null ? `<span class="bmet">${fmtDist(dm)}</span>` : ''}${label === '上車' && dm != null && dm <= 1500 ? `<span class="bsep"> · </span><span class="bunit">${walkEst(dm)} 分鐘</span>` : ''}</span>
+            </div>`;
+          }).join('');
+        return routeRowHtml(r, { hideNear: true, nearKey: STOP_GROUP[r.p[h.pos[0]]].key, extra: `<div class="marks">${marks}</div>` });
+      }).join('')}</div>`
+      : `<div class="notice"><b>冇一條線同時停「${tokens.map(esc).join('、')}」</b><br>
+          可能兩個地方之間要轉車。<br>
+          <button class="pill" id="pairdest" style="margin-top:8px">用路線規劃搵轉車</button></div>`;
 
-    const stopHtml = stops.length ? `<div class="sec-title">車站</div><div class="group">${stops.slice(0, 12).map(g => {
-      const d = groupDist(g);
-      return `<button class="hit" data-g="${esc(g.key)}">
-          <span class="co ${COC[g.co]}">${CO[g.co]}</span>
-          <span class="t"><div class="n">${esc(g.name)}</div><div class="s">${esc(routeSummary(g))}</div></span>
-          ${d != null ? `<span class="d">${fmtDist(d)}</span>` : ''}
-        </button>`;
-    }).join('')}</div>` : '';
+    const stopsHtml = stopGroups.map((gs, i) => gs.length
+      ? `<div class="sec-title">${esc(tokens[i])} <span class="sechint">車站 ${gs.length}</span></div>
+         <div class="group">${gs.map(stopRow).join('')}</div>`
+      : `<div class="sec-title">${esc(tokens[i])} <span class="sechint">冇符合嘅站</span></div>`).join('');
 
-    if (!routeHtml && !stopHtml) {
-      box.innerHTML = `<div class="empty"><b>搵唔到</b>「${label}」<br>試下用站名關鍵字，或者分開逐個搵。</div>`;
+    if (!list.length && !stopGroups.some(g => g.length)) {
+      box.innerHTML = `<div class="empty"><b>搵唔到</b>「${tokens.map(esc).join('、')}」<br>試下用路線號或者站名關鍵字。</div>`;
       return;
     }
-    box.innerHTML = routeHtml + stopHtml;
+
+    box.innerHTML = routeHtml + stopsHtml;
     box.querySelectorAll('[data-route]').forEach(b => b.onclick = () => {
       const here = b.dataset.near;
       location.hash = '#/route/' + encodeURIComponent(b.dataset.route) + (here ? '?s=' + encodeURIComponent(here) : '');
     });
     box.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { location.hash = '#/stop/' + encodeURIComponent(b.dataset.g); });
+    const pd = document.getElementById('pairdest');
+    if (pd) pd.onclick = () => { location.hash = '#/dest'; };
     wireRouteStars(box);
   }
 
