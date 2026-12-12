@@ -12,7 +12,7 @@
   const OLD_KEY = 'buseta.saved.v1';
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
-  const BUILD = 'v139';
+  const BUILD = 'v140';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -2412,9 +2412,14 @@
     const nameGroups = GROUPS.filter(g =>
       g.name.toLowerCase().includes(t) || (g.nameEn || '').toLowerCase().includes(t));
 
-    const stopRouteKeys = new Set();
-    for (const g of nameGroups) for (const r of g.routes || []) stopRouteKeys.add(r.k);
-    const stopMatches = [...stopRouteKeys].map(k => ROUTE_BY_KEY.get(k)).filter(Boolean)
+    const viaStop = new Map();                       // route key → 令呢條線命中嘅站（最近嗰個）
+    for (const g of nameGroups) {
+      for (const r of g.routes || []) {
+        const cur = viaStop.get(r.k), d = groupDist(g);
+        if (!cur || (d != null && (groupDist(cur) == null || d < groupDist(cur)))) viaStop.set(r.k, g);
+      }
+    }
+    const stopMatches = [...viaStop.keys()].map(k => ROUTE_BY_KEY.get(k)).filter(Boolean)
       .map(r => ({ score: 3, r }));                 // 經過命中站嘅線：排喺路線號命中之後
 
     const nd = r => { const n = nearestOnRoute(r); return n ? n.d : null; };
@@ -2450,14 +2455,16 @@
     const day = Sched.dayType();
     box.innerHTML =
       (routes.length ? `<div class="sec-title">路線</div><div class="group">${routes.map(r => {
-        const e = schedOf(r), n = nearestOnRoute(r);
+        const e = schedOf(r), via = viaStop.get(r.k) || null;
+        const n = via ? { name: via.name, d: groupDist(via), key: via.key } : nearestOnRoute(r);
+        const nearPrefix = via ? '經 ' : '近 ';
         const line = Sched.label(e, day);
         const chips = kindTag(r) + Sched.tags(e).map(x => `<span class="stag">${esc(x)}</span>`).join('');
         return `<div class="hit pairhit rrow">
           <span class="co ${COC[r.co]}">${CO[r.co]}</span>
           <button class="t linkish" data-route="${esc(r.k)}" data-near="${esc(n ? n.key : '')}" data-hl="${esc(r.r + '|' + r.b)}">
             <div class="n"><b>${esc(r.r)}</b>　${esc(labels(r).o)} → ${esc(labels(r).d)}</div>
-            <div class="s">${chips}${chips ? '<span class="gapw"></span>' : ''}${n ? '近 ' + esc(n.name) + ' · ' + fmtDist(n.d) : r.p.length + ' 個站'}</div>
+            <div class="s">${chips}${chips ? '<span class="gapw"></span>' : ''}${n ? nearPrefix + esc(n.name) + (n.d != null ? ' · ' + fmtDist(n.d) : '') : r.p.length + ' 個站'}</div>
             ${line ? `<div class="s sched" title="${esc(line + (Sched.spread(e, day) ? ' · 全日 ' + Sched.spread(e, day) : ''))}">${esc(line)}</div>` : ''}
           </button>
           <button class="star ${isRouteSaved(r.k) ? 'on' : ''}" data-rstar="${esc(r.k)}" aria-label="${isRouteSaved(r.k) ? '移除路線' : '收藏路線'}">★</button>
