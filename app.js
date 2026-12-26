@@ -20,7 +20,7 @@
   const PREF_KEY = 'buseta.prefs.v1';
   const REFRESH_MS = 15000;
   const GEO_AUTO_MS = 300000;   // autotick／onResume 自動定位嘅最短間隔（手動 ⟳ 強制跳過）
-  const BUILD = 'v229';
+  const BUILD = 'v230';
   // one bus reported twice (two service types / two platforms) lands inside this window
   const DUP_MS = 150000;
 
@@ -2803,7 +2803,7 @@
     $view.innerHTML = `
       <div class="backline"><button id="back">‹ 返回</button><span class="t">路線規劃</span></div>
       <div class="searchbox">
-        <input id="dq" type="search" placeholder="地址（例：三陂坊 荃灣）｜/…/ 正則站名｜測試：[荔景] 掃管笏" autocomplete="off" enterkeyhint="search">
+        <input id="dq" type="search" aria-label="地址搜尋" placeholder="地址（例：三陂坊 荃灣）｜/…/ 正則站名｜測試：[荔景] 掃管笏" autocomplete="off" enterkeyhint="search">
         <button class="pill" id="dgo" type="button">搜尋</button>
       </div>
       <div id="dout"></div>`;
@@ -3188,7 +3188,7 @@
         <div class="setlabel">${here ? '附近持牌食肆' : '全港持牌食肆'}</div>
         <div class="meta">食環署食肆牌照${simTag} · 手動更新資料</div>
       </div></div></div>
-      <div class="searchbox"><input id="fq" type="search" placeholder="店名或地址（例：麥當勞 荃灣）｜/…/ 正則式" autocapitalize="off" autocomplete="off" enterkeyhint="search"></div>
+      <div class="searchbox"><input id="fq" type="search" aria-label="店名或地址搜尋" placeholder="店名或地址（例：麥當勞 荃灣）｜/…/ 正則式" autocapitalize="off" autocomplete="off" enterkeyhint="search"></div>
       <div id="flist"><div class="empty">載入牌照資料…</div></div>`;
 
     const rows = await loadFood();
@@ -3506,7 +3506,7 @@
   function renderSearch() {
     $view.innerHTML = `
       <div class="searchbox">
-        <input id="q" type="search" placeholder="路線號 / 站名 / 兩地（例：屯門 美孚）｜/…/ 正則式" autocapitalize="characters" autocomplete="off" enterkeyhint="search">
+        <input id="q" type="search" aria-label="路線號、站名或兩地搜尋" placeholder="路線號 / 站名 / 兩地（例：屯門 美孚）｜/…/ 正則式" autocapitalize="characters" autocomplete="off" enterkeyhint="search">
         <button class="pill" id="go">搜尋</button>
       </div>
       <div class="hist" id="hist" hidden></div>
